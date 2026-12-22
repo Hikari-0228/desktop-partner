@@ -1,0 +1,83 @@
+"""把資料存成電腦裡的一個 JSON 檔，下次開啟時再讀回來。"""
+
+import json
+import os
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .schedule import Item, Timer
+
+
+@dataclass
+class Settings:
+    name: str = "小夥伴"
+    x: int | None = None
+    y: int | None = None
+    scale: float = 1.0
+    on_top: bool = True
+    model: str = ""  # 目前使用的 Live2D 模型資料夾名稱，空字串代表內建貓咪
+    # 以下是 AI 聊天的設定；金鑰不放這裡，見 ai.py
+    ai_provider: str = "claude"
+    ai_models: dict = field(default_factory=lambda: {"claude": "claude-opus-5-6", "openai": ""})
+    ai_url: str = "https://api.openai.com/v1"
+    ai_persona: str = "你是住在使用者桌面上的桌寵夥伴，個性溫暖、有點俏皮。用繁體中文聊天，回覆簡短自然。"
+
+
+class Store:
+    """整個程式共用的資料。改完任何內容後呼叫 save()。"""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.file = folder / "data.json"
+        self.models_folder = folder / "models"
+        self.settings = Settings()
+        self.items: list[Item] = []
+        self.timers: list[Timer] = []
+        self.chat: list[dict] = []
+        self.models_folder.mkdir(parents=True, exist_ok=True)
+        self._load()
+
+    def _load(self) -> None:
+        if not self.file.exists():
+            return
+        try:
+            data = json.loads(self.file.read_text(encoding="utf-8"), object_hook=_from_json)
+            settings = Settings(**data["settings"])
+            items = [Item(**i) for i in data["items"]]
+            timers = [Timer(**t) for t in data["timers"]]
+            chat = data["chat"]
+        except (ValueError, KeyError, TypeError):
+            # 檔案壞了就改名留著，不直接覆蓋掉使用者的資料
+            self.file.replace(self.file.with_name(f"data.broken-{datetime.now():%Y%m%d%H%M%S}.json"))
+            return
+        self.settings, self.items, self.timers, self.chat = settings, items, timers, chat
+
+    def save(self) -> None:
+        data = {
+            "settings": asdict(self.settings),
+            "items": [asdict(i) for i in self.items],
+            "timers": [asdict(t) for t in self.timers],
+            "chat": self.chat[-500:],
+        }
+        # 先寫到暫存檔再換名，就算寫到一半斷電，原本的檔案也還在
+        temp = self.file.with_suffix(".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=_to_json), encoding="utf-8")
+        os.replace(temp, self.file)
+
+
+# JSON 不認得 datetime 和 timedelta，所以存檔時換成小字典，讀檔時再換回來
+def _to_json(value):
+    if isinstance(value, datetime):
+        return {"$time": value.isoformat()}
+    if isinstance(value, timedelta):
+        return {"$seconds": value.total_seconds()}
+    raise TypeError(f"無法存成 JSON：{value!r}")
+
+
+def _from_json(d: dict):
+    if "$time" in d:
+        return datetime.fromisoformat(d["$time"])
+    if "$seconds" in d:
+        return timedelta(seconds=d["$seconds"])
+    return d

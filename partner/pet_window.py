@@ -1,0 +1,230 @@
+"""桌寵本體：一個沒有邊框、背景透明的視窗。"""
+
+import random
+
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QWidget
+
+from .paths import ASSETS
+
+BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
+BUBBLE = 120  # 上方留給對話泡泡的高度
+FPS = 30
+GREETINGS = ["嗨！需要幫忙嗎？", "點兩下可以打開工具喔", "記得喝水！", "今天也一起加油吧"]
+
+
+class PetWindow(QWidget):
+    # Signal 是 Qt 的廣播機制：這裡只負責喊「有人點兩下」，要做什麼由 app.py 決定
+    open_requested = Signal()
+    menu_requested = Signal(object)
+    files_dropped = Signal(list)
+    changed = Signal()  # 位置或大小改變，需要存檔
+
+    def __init__(self, settings):
+        super().__init__()
+        self.settings = settings
+        self.live = None  # 目前的 Live2DView；None 代表使用內建貓咪
+        self.frame = None  # 最近畫好的一格 Live2D 畫面
+        self.cat = QSvgRenderer(str(ASSETS / "cat.svg"))
+        self.gaze = QPointF(0, 0)  # 視線方向，x 和 y 都在 -1 到 1 之間
+        self.ticks = 0
+        self.hop = 0
+        self.bubble = ""
+        self.press = None  # 滑鼠按下時的 (滑鼠位置, 視窗位置)
+        self.dragging = False
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.apply_flags()
+        self.apply_size()
+        self._restore_position()
+
+        self.bubble_timer = QTimer(self, singleShot=True, timeout=lambda: self.say(""))
+        self.click_timer = QTimer(self, singleShot=True, interval=260, timeout=self._clicked)
+        self.frame_timer = QTimer(self, interval=1000 // FPS, timeout=self._next_frame)
+        self.frame_timer.start()
+
+    # ---------- 視窗設定 ----------
+    def apply_flags(self) -> None:
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool  # Tool：不出現在工作列
+        flags |= Qt.WindowType.NoDropShadowWindowHint
+        if self.settings.on_top:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        visible = self.isVisible()
+        self.setWindowFlags(flags)  # 注意：改變 flags 會讓視窗隱藏，要自己再顯示
+        if visible:
+            self.show()
+
+    def apply_size(self) -> None:
+        body = BODY * self.settings.scale
+        self.resize(body.width(), body.height() + BUBBLE)
+        if self.live:
+            self.live.resize(self._pixels())
+
+    def _pixels(self) -> QSize:
+        """螢幕縮放 150% 時，要用 1.5 倍的像素畫才不會模糊。"""
+        return self._body().size().toSize() * self.devicePixelRatioF()
+
+    def _restore_position(self) -> None:
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        x, y = self.settings.x, self.settings.y
+        # 上次的位置可能在已經拔掉的螢幕上，那就放回主螢幕右下角
+        if x is None or not QGuiApplication.screenAt(self.rect().center() + QPoint(x, y)):
+            x = screen.right() - self.width() - 40
+            y = screen.bottom() - self.height()
+        self.move(x, y)
+
+    def set_scale(self, scale: float) -> None:
+        feet = self.geometry().bottomLeft().y()
+        center = self.geometry().center().x()
+        self.settings.scale = round(min(2.5, max(0.4, scale)), 2)
+        self.apply_size()
+        self.move(center - self.width() // 2, feet - self.height() + 1)  # 腳底位置不變
+        self._remember()
+
+    def _remember(self) -> None:
+        self.settings.x, self.settings.y = self.x(), self.y()
+        self.changed.emit()
+
+    def use_model(self, model_file) -> None:
+        """換成 Live2D 模型；傳入 None 則換回內建貓咪。"""
+        if self.live:
+            self.live.close()
+            self.live = self.frame = None
+        if model_file:
+            from .live2d_view import Live2DView
+
+            self.live = Live2DView(model_file, self._pixels())
+        self.update()
+
+    # ---------- 動畫 ----------
+    def _body(self) -> QRectF:
+        return QRectF(0, BUBBLE, self.width(), self.height() - BUBBLE)
+
+    def _next_frame(self) -> None:
+        if not self.isVisible():
+            return
+        self.ticks += 1
+        self.hop = max(0, self.hop - 1)
+        mouse = QPointF(self.mapFromGlobal(QCursor.pos()))
+        face = QPointF(self.width() / 2, BUBBLE + (self.height() - BUBBLE) / 4)
+        self.gaze = QPointF(
+            max(-1, min(1, (mouse.x() - face.x()) / 500)),
+            max(-1, min(1, (mouse.y() - face.y()) / 500)),
+        )
+        if self.live:
+            ratio = self.devicePixelRatioF()
+            body = self._body()
+            center = QPointF(body.width() / 2, body.height() / 2)
+            self.live.look_at(
+                (center.x() + self.gaze.x() * center.x()) * ratio,
+                (center.y() + self.gaze.y() * center.y()) * ratio,
+            )
+            self.frame = self.live.render()
+        self.update()  # 請 Qt 重畫，稍後會呼叫 paintEvent
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        if self.live and self.frame:
+            painter.drawImage(self._body(), self.frame)
+        else:
+            self._paint_cat(painter)
+        if self.bubble:
+            self._paint_bubble(painter)
+
+    def _paint_cat(self, painter: QPainter) -> None:
+        painter.save()
+        body = self._body()
+        painter.translate(body.topLeft())
+        painter.scale(body.width() / BODY.width(), body.height() / BODY.height())
+        if self.hop:
+            painter.translate(0, abs(self.hop % 10 - 5) * 3 - 15)  # 跳兩下
+        self._paint_part(painter, "body")
+        painter.translate(self.gaze.x() * 9, self.gaze.y() * 7)  # 頭往滑鼠的方向偏
+        self._paint_part(painter, "head")
+        self._paint_part(painter, "blink" if self.ticks % (FPS * 5) < 4 else "eyes")
+        painter.restore()
+
+    def _paint_part(self, painter: QPainter, name: str) -> None:
+        self.cat.render(painter, name, self.cat.boundsOnElement(name))
+
+    def _paint_bubble(self, painter: QPainter) -> None:
+        painter.setFont(QFont("Microsoft JhengHei UI", 10))
+        style = Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere | Qt.AlignmentFlag.AlignLeft
+        limit = QRectF(0, 0, self.width() - 36, BUBBLE - 28)
+        needed = QRectF(QFontMetrics(painter.font()).boundingRect(limit.toRect(), int(style), self.bubble))
+        width, height = min(needed.width() + 2, limit.width()), min(needed.height(), limit.height())
+        box = QRectF((self.width() - width) / 2 - 12, BUBBLE - height - 18, width + 24, height + 14)
+        painter.setPen(QPen(QColor("#2f6f63"), 1.5))
+        painter.setBrush(QColor("white"))
+        painter.drawRoundedRect(box, 12, 12)
+        painter.setPen(QColor("#1d2b28"))
+        painter.drawText(box.adjusted(12, 7, -11, -6), int(style), self.bubble)
+
+    # ---------- 說話與反應 ----------
+    def say(self, text: str, seconds: float = 4.5) -> None:
+        """顯示對話泡泡；seconds 為 0 代表一直顯示到下一句話。"""
+        self.bubble = text if len(text) <= 80 else text[:79] + "…"
+        self.bubble_timer.stop()
+        if text and seconds:
+            self.bubble_timer.start(int(seconds * 1000))
+        self.update()
+
+    def react(self) -> None:
+        if self.live:
+            self.live.react()
+        else:
+            self.hop = 20
+
+    # ---------- 滑鼠：拖曳、單擊、雙擊、右鍵、滾輪 ----------
+    # 透明的地方不必特別處理：Windows 會自動把點擊傳給底下的視窗
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.press = (event.globalPosition().toPoint(), self.pos())
+            self.dragging = False
+
+    def mouseMoveEvent(self, event) -> None:
+        if not self.press:
+            return
+        start, origin = self.press
+        moved = event.globalPosition().toPoint() - start
+        if self.dragging or moved.manhattanLength() > 5:  # 手抖一點點不算拖曳
+            self.dragging = True
+            self.move(origin + moved)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or not self.press:
+            return
+        self.press = None
+        if self.dragging:
+            self._remember()
+        else:
+            self.click_timer.start()  # 先等一下，確認不是雙擊
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.click_timer.stop()
+            self.open_requested.emit()
+
+    def _clicked(self) -> None:
+        self.react()
+        self.say(random.choice(GREETINGS))
+
+    def contextMenuEvent(self, event) -> None:
+        self.menu_requested.emit(event.globalPos())
+
+    def wheelEvent(self, event) -> None:
+        self.set_scale(self.settings.scale + (0.05 if event.angleDelta().y() > 0 else -0.05))
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        files = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if files:
+            self.files_dropped.emit(files)

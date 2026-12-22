@@ -1,0 +1,169 @@
+"""把整個程式開起來操作一遍。"""
+
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+
+from partner import ai, models
+from partner.app import PartnerApp
+from partner.schedule import Item
+from partner.store import Store
+
+
+@pytest.fixture
+def app(qt, tmp_path):
+    app = PartnerApp(Store(tmp_path))
+    app.open_panel("todo")
+    QTest.qWait(50)
+    yield app
+    app.shutdown()
+    app.clock.stop()
+    app.panel.close()
+    app.pet.close()
+    app.tray.hide()
+
+
+def wait_until(condition, seconds=5):
+    end = time.time() + seconds
+    while not condition() and time.time() < end:
+        QTest.qWait(20)
+    assert condition()
+
+
+def test_tools_work_without_ai(app, tmp_path):
+    assert not app.panel.chat.input.isEnabled()
+    todo = app.panel.pages["todo"]
+    QTest.keyClicks(todo.title, "buy milk")
+    QTest.keyClick(todo.title, Qt.Key.Key_Return)
+    app.panel.pages["timer"].start("tea", 5)
+    app.panel.pages["calendar"].title.setText("開會")
+    app.panel.pages["calendar"].add()
+    saved = Store(tmp_path)
+    assert [i.title for i in saved.items] == ["buy milk", "開會"] and saved.timers[0].label == "tea"
+
+
+def test_ai_package_is_not_loaded_at_startup():
+    import subprocess
+
+    code = "import sys, partner.app; sys.exit('anthropic' in sys.modules or 'openai' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent).returncode == 0
+
+
+def test_reminder_makes_pet_talk(app):
+    app.toggle_pet()
+    app.store.items.append(Item("喝水", at=datetime.now()))
+    app.check_reminders()
+    assert app.pet.isVisible() and "喝水" in app.pet.bubble
+
+
+def test_drag_click_and_double_click(app):
+    pet, spot = app.pet, QPoint(150, 340)
+    app.panel.hide()
+    start = pet.pos()
+    QTest.mousePress(pet, Qt.MouseButton.LeftButton, pos=spot)
+    pet.mouseMoveEvent(_move(pet, spot + QPoint(-60, -40)))
+    QTest.mouseRelease(pet, Qt.MouseButton.LeftButton, pos=spot)
+    assert pet.pos() == start + QPoint(-60, -40) and app.store.settings.x == pet.x()
+    QTest.mouseDClick(pet, Qt.MouseButton.LeftButton, pos=spot)
+    assert app.panel.isVisible()
+
+
+def _move(pet, pos):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    left = Qt.MouseButton.LeftButton
+    return QMouseEvent(QEvent.Type.MouseMove, QPointF(pos), QPointF(pet.mapToGlobal(pos)), left, left, Qt.KeyboardModifier.NoModifier)
+
+
+def test_chat_success_and_failure(app, monkeypatch):
+    ai.set_key("claude", "k")
+    app.data_changed()
+    chat = app.panel.chat
+    wait_until(chat.input.isEnabled)
+    monkeypatch.setattr(ai, "stream_reply", lambda *_: iter(["你", "好"]))
+    chat.input.setPlainText("嗨")
+    chat.send()
+    wait_until(lambda: not chat.worker)
+    assert [m["content"] for m in app.store.chat] == ["嗨", "你好"] and app.pet.bubble == "你好"
+
+    def broken(*_):
+        raise ai.ChatFailed("連不上")
+        yield
+
+    monkeypatch.setattr(ai, "stream_reply", broken)
+    chat.input.setPlainText("第二句")
+    chat.send()
+    wait_until(lambda: not chat.worker)
+    assert len(app.store.chat) == 2 and chat.input.toPlainText() == "第二句" and app.message.text() == "連不上"
+
+
+def test_pdf_tab(app, tmp_path):
+    (tmp_path / "a.txt").write_text("hi")
+    app.open_pdf([str(tmp_path / "a.txt")])
+    app.panel.pages["pdf"].convert()
+    wait_until(lambda: (tmp_path / "a.pdf").exists() and app.panel.pages["pdf"].isEnabled())
+
+
+def test_broken_model_falls_back_to_cat(app):
+    folder = app.store.models_folder / "壞掉"
+    folder.mkdir()
+    (folder / models.ENTRY).write_text("{}")
+    app.store.settings.model = "壞掉"
+    app.load_model()
+    assert app.pet.live is None and app.store.settings.model == ""
+
+
+@pytest.mark.skipif("LIVE2D_MODEL" not in os.environ, reason="設定 LIVE2D_MODEL=模型資料夾 才會測試")
+def test_real_model(app):
+    name = models.import_model(Path(os.environ["LIVE2D_MODEL"]), app.store.models_folder)
+    app.store.settings.model = name
+    app.load_model()
+    QTest.qWait(500)
+    assert app.pet.live
+    assert app.pet.frame.pixelColor(1, 1).alpha() == 0  # 角落透明
+    assert app.pet.frame.pixelColor(app.pet.frame.rect().center()).alpha() == 255
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="只有 Windows 需要檢查")
+def test_click_through_transparent_area(app):
+    import win32gui
+
+    app.panel.hide()
+    app.pet.say("")
+    app.pet.move(100, 50)
+    QTest.qWait(300)
+    ratio = app.pet.devicePixelRatioF()
+
+    def window_at(x, y):
+        point = app.pet.mapToGlobal(QPoint(x, y))
+        return win32gui.WindowFromPoint((int(point.x() * ratio), int(point.y() * ratio)))
+
+    pet = int(app.pet.winId())
+    assert window_at(150, 340) == pet  # 點在貓咪身上
+    assert window_at(5, 5) != pet  # 透明的角落會穿過去
+
+
+def test_screenshots(app):
+    """存下每個分頁的截圖（設定 SCREENSHOTS=資料夾 時），方便用眼睛檢查。"""
+    if "SCREENSHOTS" not in os.environ:
+        pytest.skip("沒有設定 SCREENSHOTS")
+    folder = Path(os.environ["SCREENSHOTS"])
+    folder.mkdir(exist_ok=True)
+    from partner.style import stylesheet
+
+    app.store.items += [Item("交報告", at=datetime.now()), Item("買牛奶")]
+    app.panel.pages["timer"].start("番茄鐘", 25)
+    for dark in (False, True):
+        app.panel.setStyleSheet(stylesheet(dark))
+        for key in app.panel.pages:
+            app.open_panel(key)
+            QTest.qWait(60)
+            app.panel.grab().save(str(folder / f"{key}{'-dark' if dark else ''}.png"))
+    app.pet.grab().save(str(folder / "pet.png"))
