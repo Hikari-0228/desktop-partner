@@ -26,7 +26,7 @@ QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus, QTi
 QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled, QDateTimeEdit:disabled {{ color: {soft}; background: {bg}; }}
 QComboBox QAbstractItemView, QMenu {{ background: {card}; color: {ink}; selection-background-color: {main}; selection-color: {on}; }}
 QComboBox::drop-down, QDateTimeEdit::drop-down {{ border: 0; width: 22px; }}
-QComboBox::down-arrow, QDateTimeEdit::down-arrow {{ image: url("{assets}/down.svg"); width: 12px; }}
+QComboBox::down-arrow, QDateTimeEdit[calendarPopup="true"]::down-arrow {{ image: url("{assets}/down.svg"); width: 12px; }}
 QTimeEdit::up-button, QTimeEdit::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: 0; }}
 QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: {line}; }}
 QSlider::sub-page:horizontal {{ border-radius: 2px; background: {main}; }}
