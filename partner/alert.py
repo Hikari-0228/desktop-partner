@@ -1,19 +1,15 @@
-"""時間到的提醒：聲音、螢幕光暈，加上一張按了才會消失的卡片。"""
+"""時間到的提醒：桌寵旁邊一張按了才會消失的卡片。"""
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtMultimedia import QSoundEffect
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
-from .effects import ScreenGlow
-from .paths import ASSETS
 from .tabs.common import button, row, text_label
 
 SNOOZE = 5  # 「再等一下」的分鐘數
-RINGS = 5  # 沒有人理會時，最多響幾次
 
 
 class AlertCard(QWidget):
-    """顯示在螢幕上方中央的大卡片。"""
+    """顯示在桌寵旁邊的卡片。"""
 
     def __init__(self, title: str, body: str, on_ok, on_snooze):
         super().__init__()
@@ -32,12 +28,20 @@ class AlertCard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(frame)
-        self.setFixedWidth(420)
+        self.setFixedWidth(360)
 
-    def place(self, screen) -> None:
+    def place(self, pet: QWidget) -> None:
+        """放在桌寵旁邊，挑空間比較大的那一側。"""
         self.adjustSize()
-        area = screen.availableGeometry()
-        self.move(area.center().x() - self.width() // 2, area.top() + 60)
+        area, body = pet.screen().availableGeometry(), pet.geometry()
+        if body.center().x() > area.center().x():
+            x = body.left() - self.width() - 10
+        else:
+            x = body.right() + 10
+        # 不管桌寵在哪個角落，卡片都不能超出螢幕
+        x = max(area.left(), min(x, area.right() - self.width()))
+        y = max(area.top(), min(body.top() + 60, area.bottom() - self.height()))
+        self.move(x, y)
 
 
 class Alerter(QObject):
@@ -46,53 +50,35 @@ class Alerter(QObject):
     dismissed = Signal()
     snoozed = Signal(list)  # 內容是要再提醒的事情名稱
 
-    def __init__(self, settings):
+    def __init__(self):
         super().__init__()
-        self.settings = settings
         self.due: list[tuple[str, str]] = []  # (標題, 內容)
         self.card = None
-        self.rings = 0
-        self.sound = QSoundEffect(self)
-        self.sound.setSource(QUrl.fromLocalFile(str(ASSETS / "chime.wav")))
-        self.ringer = QTimer(self, interval=4000, timeout=self._ring)
 
     @property
     def active(self) -> bool:
         return bool(self.due)
 
-    def alert(self, due: list[tuple[str, str]], screen) -> None:
+    def alert(self, due: list[tuple[str, str]], pet: QWidget) -> None:
         self.due += due
-        if self.card:
-            self.card.close()
-            self.card.deleteLater()
+        self._close_card()
         titles = list(dict.fromkeys(title for title, _ in self.due))
         self.card = AlertCard("、".join(titles), "\n".join(body for _, body in self.due), self.dismiss, self.snooze)
-        self.card.place(screen)
-        if self.settings.alert_glow:
-            self.glow = ScreenGlow(screen)
-        self.card.show()  # 最後才顯示，才會在光暈的上面
-        self.rings = 0
-        self._ring()
-        self.ringer.start()
+        self.card.place(pet)
+        self.card.show()
 
-    def _ring(self) -> None:
-        self.rings += 1
-        if self.rings > RINGS:
-            self.ringer.stop()
-        elif self.settings.alert_sound:
-            self.sound.play()
+    def _close_card(self) -> None:
+        if self.card:
+            # 可能正在處理卡片上按鈕的點擊，所以用 deleteLater 等處理完再刪
+            self.card.close()
+            self.card.deleteLater()
+            self.card = None
 
     def dismiss(self) -> None:
-        if not self.active:
-            return
-        self.due = []
-        self.ringer.stop()
-        self.sound.stop()
-        # 現在正在處理卡片上按鈕的點擊，所以用 deleteLater 等處理完再刪
-        self.card.close()
-        self.card.deleteLater()
-        self.card = None
-        self.dismissed.emit()
+        if self.active:
+            self.due = []
+            self._close_card()
+            self.dismissed.emit()
 
     def snooze(self) -> None:
         names = [body for _, body in self.due]

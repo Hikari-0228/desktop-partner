@@ -61,10 +61,12 @@ def test_reminder_makes_pet_talk(app):
     app.store.items.append(Item("喝水", at=datetime.now()))
     app.check_reminders()
     assert app.pet.isVisible() and "喝水" in app.pet.bubble
-    assert app.pet.confetti and app.alerter.card.isVisible()
+    assert app.pet.aura.isVisible() and app.alerter.card.isVisible()
+    assert app.pet.screen().availableGeometry().contains(app.alerter.card.geometry())
+    app.pet.aura.grab()
     app.pet.grab()  # 畫一次，確認特效不會出錯
     QTest.mouseClick(app.pet, Qt.MouseButton.LeftButton, pos=QPoint(150, 340))
-    assert not app.pet.confetti and not app.alerter.active and app.pet.bubble == ""
+    assert not app.pet.aura and not app.alerter.active and app.pet.bubble == ""
 
 
 def test_snooze_starts_a_timer(app):

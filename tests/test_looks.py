@@ -55,6 +55,16 @@ def test_look_is_saved(tmp_path):
     assert Store(tmp_path).look.outfit == Outfit("泳裝", params={"ParamCoat": 0.0}, hidden=["PartHat"])
 
 
+def test_unknown_settings_do_not_lose_data(tmp_path):
+    store = Store(tmp_path)
+    store.items.append(Item("買牛奶"))
+    store.save()
+    data = json.loads(store.file.read_text(encoding="utf-8"))
+    data["settings"]["alert_sound"] = True  # 前一版有、現在已經拿掉的設定
+    store.file.write_text(json.dumps(data), encoding="utf-8")
+    assert [i.title for i in Store(tmp_path).items] == ["買牛奶"]
+
+
 def test_model_files_are_never_changed(tmp_path):
     source = make_model(tmp_path / "source")
     before = snapshot(source)

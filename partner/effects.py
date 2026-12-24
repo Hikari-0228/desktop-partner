@@ -1,11 +1,11 @@
-"""提醒時的視覺效果：桌寵身邊的彩紙，以及螢幕邊緣的光暈。"""
+"""提醒時的視覺效果：桌寵周圍的光環和彩紙，以及腳邊的倒數標籤。"""
 
 import math
 import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 COLORS = ["#f2b134", "#ed553b", "#3caea3", "#6c8ef5", "#f286b0"]
@@ -43,54 +43,69 @@ class Confetti:
             painter.restore()
 
 
-class ScreenGlow(QWidget):
-    """蓋在整個螢幕上的發光邊框。滑鼠點擊會直接穿過去，不影響操作。"""
+class Aura(QWidget):
+    """桌寵身後的光環、向外擴散的光圈和彩紙。
 
-    SECONDS = 4
-    WIDTH = 70  # 光暈的寬度
+    桌寵的視窗剛好只有角色那麼大，畫不下周圍的特效，所以另外開一個比較大的透明視窗墊在後面。
+    滑鼠點擊會直接穿過去，不影響操作。
+    """
 
-    def __init__(self, screen):
+    MARGIN = 130  # 比桌寵視窗往外多出多少
+
+    def __init__(self, pet: QWidget):
         super().__init__()
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.Tool
-            | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowTransparentForInput
             | Qt.WindowType.WindowDoesNotAcceptFocus
+            | (pet.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)  # 和桌寵一樣的層級
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # 不要搶走正在打字的視窗
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setGeometry(screen.geometry())
+        self.confetti = Confetti(60)
         self.start = time.monotonic()
-        QTimer(self, interval=40, timeout=self._next).start()
+        self.follow(pet)
         self.show()
+        pet.raise_()  # 光環在後，桌寵在前
+        QTimer(self, interval=33, timeout=self.update).start()
 
-    def _next(self) -> None:
-        passed = time.monotonic() - self.start
-        if passed > self.SECONDS:
-            self.close()
-            return
-        # 用透明度做出緩慢的明暗變化，比快速閃爍舒服；整片一起變也不必重畫
-        self.setWindowOpacity(abs(math.sin(passed * math.pi / 2)))
+    def follow(self, pet: QWidget) -> None:
+        m = self.MARGIN
+        self.setGeometry(pet.geometry().adjusted(-m, -m, m, m))
 
     def paintEvent(self, _event) -> None:
+        passed = time.monotonic() - self.start
         painter = QPainter(self)
-        w, h, d = self.width(), self.height(), self.WIDTH
-        solid, clear = QColor("#f2b134"), QColor("#f2b134")
-        solid.setAlpha(210)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+
+        # 以視窗中央為原點，並把上下拉長，畫圓形就會變成配合角色的橢圓
+        painter.save()
+        painter.translate(w / 2, h / 2)
+        painter.scale(1, h / w)
+        radius = w / 2
+        glow = QRadialGradient(QPointF(0, 0), radius)
+        bright, clear = QColor("#ffc94d"), QColor("#ffc94d")
+        bright.setAlpha(int(170 + 60 * math.sin(passed * 3)))  # 緩慢地一明一暗
         clear.setAlpha(0)
-        edges = [
-            (QRectF(0, 0, w, d), QPointF(0, 0), QPointF(0, d)),
-            (QRectF(0, h - d, w, d), QPointF(0, h), QPointF(0, h - d)),
-            (QRectF(0, 0, d, h), QPointF(0, 0), QPointF(d, 0)),
-            (QRectF(w - d, 0, d, h), QPointF(w, 0), QPointF(w - d, 0)),
-        ]
-        for area, start, end in edges:
-            gradient = QLinearGradient(start, end)
-            gradient.setColorAt(0, solid)
-            gradient.setColorAt(1, clear)
-            painter.fillRect(area, gradient)
+        glow.setColorAt(0.4, bright)
+        glow.setColorAt(0.95, clear)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(glow)
+        painter.drawEllipse(QPointF(0, 0), radius, radius)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for number in range(3):  # 三道光圈輪流往外擴散，越遠越淡
+            grow = (passed / 2.4 + number / 3) % 1
+            color = QColor("#f2902b")
+            color.setAlpha(int(230 * (1 - grow)))
+            painter.setPen(QPen(color, 5))
+            size = radius * (0.5 + 0.48 * grow)
+            painter.drawEllipse(QPointF(0, 0), size, size)
+        painter.restore()
+        self.confetti.paint(painter, QRectF(self.rect()))
 
 
 def paint_badge(painter: QPainter, box: QRectF, text: str, progress: float | None) -> None:

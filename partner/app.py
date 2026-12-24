@@ -38,7 +38,7 @@ class PartnerApp(QObject):
 
         self.pet.badge_clicked.connect(lambda: self.open_panel("timer" if self.store.timers else "todo"))
 
-        self.alerter = Alerter(store.settings)
+        self.alerter = Alerter()
         self.alerter.dismissed.connect(self._alarm_ended)
         self.alerter.snoozed.connect(self._snooze)
         self.pet.alarm_clicked.connect(self.alerter.dismiss)
@@ -127,9 +127,6 @@ class PartnerApp(QObject):
             self.store.timers.append(schedule.Timer.start(name, SNOOZE, datetime.now()))
         self.data_changed()
 
-    def notify(self, title: str, body: str) -> None:
-        self.tray.showMessage(title, body, QIcon(str(ASSETS / "icon.png")))
-
     def check_reminders(self) -> None:
         due = schedule.collect_due(self.store.items, self.store.timers, datetime.now())
         if not due:
@@ -139,9 +136,7 @@ class PartnerApp(QObject):
         self.pet.feel(due[0][0], 12)  # 第一個值是種類：timer、todo 或 event，和情況的代號一樣
         self.pet.set_alarm(True)
         self.pet.say("\n".join(f"{title}：{body}" for _, title, body in due), 0)
-        self.alerter.alert([(title, body) for _, title, body in due], self.pet.screen())
-        for _, title, body in due:
-            self.notify(title, body)
+        self.alerter.alert([(title, body) for _, title, body in due], self.pet)
 
     # ---------- 視窗 ----------
     def open_panel(self, tab: str = "") -> None:

@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,8 +18,6 @@ class Settings:
     scale: float = 1.0
     on_top: bool = True
     show_badges: bool = True  # 在桌寵腳邊顯示倒數
-    alert_sound: bool = True
-    alert_glow: bool = True  # 提醒時整個螢幕邊緣發光
     model: str = ""  # 目前使用的 Live2D 模型資料夾名稱，空字串代表內建貓咪
     # 以下是 AI 聊天的設定；金鑰不放這裡，見 ai.py
     ai_provider: str = "claude"
@@ -48,7 +46,9 @@ class Store:
             return
         try:
             data = json.loads(self.file.read_text(encoding="utf-8"), object_hook=_from_json)
-            settings = Settings(**data["settings"])
+            # 只留下現在還有的設定；別的版本存過的項目直接略過，不能因此讀檔失敗
+            known = {f.name for f in fields(Settings)}
+            settings = Settings(**{k: v for k, v in data["settings"].items() if k in known})
             items = [Item(**i) for i in data["items"]]
             timers = [Timer(**t) for t in data["timers"]]
             chat = data["chat"]

@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from .effects import Confetti, paint_badge
+from .effects import Aura, Confetti, paint_badge
 from .looks import SITUATIONS, Look, pick
 from .paths import ASSETS
 
@@ -40,7 +40,7 @@ class PetWindow(QWidget):
         self.base = "idle"  # 目前持續中的情況，見 looks.py 的 SITUATIONS
         self.badges = []  # (文字, 進度)
         self.badge_area = QRectF()
-        self.confetti = None  # 提醒中才會有
+        self.confetti = self.aura = None  # 提醒中才會有
         self.last_touch = time.monotonic()
         self.bubble = ""
         self.press = None  # 滑鼠按下時的 (滑鼠位置, 視窗位置)
@@ -145,8 +145,29 @@ class PetWindow(QWidget):
             self.live.show(face, "", seconds)
 
     def set_alarm(self, on: bool) -> None:
-        self.confetti = Confetti() if on else None
+        self.confetti = Confetti(15) if on else None  # 飄在角色前面的，其他都畫在 Aura
+        if self.aura:
+            self.aura.close()
+        self.aura = Aura(self) if on else None
         self.update()
+
+    # 桌寵移動、縮放、隱藏時，光環要一起跟著
+    def moveEvent(self, _event) -> None:
+        if self.aura:
+            self.aura.follow(self)
+
+    def resizeEvent(self, _event) -> None:
+        if self.aura:
+            self.aura.follow(self)
+
+    def hideEvent(self, _event) -> None:
+        if self.aura:
+            self.aura.hide()
+
+    def showEvent(self, _event) -> None:
+        if self.aura:
+            self.aura.show()
+            self.raise_()
 
     def set_badges(self, badges: list[tuple[str, float | None]]) -> None:
         self.badges = badges

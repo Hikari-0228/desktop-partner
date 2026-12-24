@@ -1,4 +1,4 @@
-"""設定分頁：桌寵、提醒方式、AI 服務。"""
+"""設定分頁：桌寵、AI 服務。"""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -48,18 +48,13 @@ class SettingsTab(QScrollArea):
         form.addRow("大小", self.scale)
         form.addRow("", self.on_top)
         form.addRow("", self.auto)
-        for name, text in (
-            ("show_badges", "在桌寵腳邊顯示倒數"),
-            ("alert_sound", "提醒時播放聲音"),
-            ("alert_glow", "提醒時螢幕邊緣發光"),
-        ):
-            box = QCheckBox(text, checked=getattr(self.settings, name))
-            box.clicked.connect(lambda on, name=name: self._set(name, on))
-            form.addRow("", box)
+        self.badges = QCheckBox("在桌寵腳邊顯示倒數", checked=self.settings.show_badges)
+        self.badges.clicked.connect(self._show_badges)
+        form.addRow("", self.badges)
         return form
 
-    def _set(self, name: str, on: bool) -> None:
-        setattr(self.settings, name, on)  # 等同於 self.settings.show_badges = on 這類寫法
+    def _show_badges(self, on: bool) -> None:
+        self.settings.show_badges = on
         self.app.data_changed()
 
     def _save_name(self) -> None:

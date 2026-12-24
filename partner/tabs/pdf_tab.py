@@ -85,8 +85,6 @@ class PdfTab(QWidget):
         text = "、".join(filter(None, [done and f"轉好 {done} 份 PDF 了！", failed and f"有 {failed} 個檔案失敗"]))
         self.app.pet.say(text, 9)
         self.app.pet.feel("pdf" if done else "error")
-        if not self.app.panel.isActiveWindow():  # 正在做別的事時，另外跳出系統通知
-            self.app.notify("轉 PDF", text)
 
     def _remove(self, file: Path) -> None:
         self.files.remove(file)
