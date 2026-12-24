@@ -1,15 +1,11 @@
-"""設定分頁：桌寵形象、AI 服務。"""
-
-import shutil
-from pathlib import Path
+"""設定分頁：桌寵、提醒方式、AI 服務。"""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QLineEdit, QMessageBox,
-    QPlainTextEdit, QScrollArea, QSlider, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFormLayout, QFrame, QLineEdit, QPlainTextEdit, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 
-from .. import ai, autostart, models
+from .. import ai, autostart
 from .common import button, row, text_label
 
 URLS = [
@@ -28,7 +24,7 @@ class SettingsTab(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.addWidget(text_label("桌寵形象", "heading"))
+        layout.addWidget(text_label("桌寵", "heading"))
         layout.addLayout(self._pet_form())
         layout.addWidget(text_label("AI 聊天（選用）", "heading"))
         layout.addLayout(self._ai_form())
@@ -37,8 +33,6 @@ class SettingsTab(QScrollArea):
 
     # ---------- 桌寵 ----------
     def _pet_form(self) -> QFormLayout:
-        self.model = QComboBox()
-        self.model.activated.connect(lambda _: self._choose_model(self.model.currentData()))
         self.name = QLineEdit(self.settings.name, maxLength=30)
         self.name.editingFinished.connect(self._save_name)
         self.scale = QSlider(Qt.Orientation.Horizontal, minimum=40, maximum=250)
@@ -50,47 +44,27 @@ class SettingsTab(QScrollArea):
         self.auto.clicked.connect(autostart.set_enabled)
 
         form = QFormLayout()
-        form.addRow("角色", self.model)
-        form.addRow("", row(button("匯入資料夾", self._import_folder), button("選擇檔案", self._import_file, plain=True), button("移除", self._remove_model, plain=True)))
         form.addRow("名字", self.name)
         form.addRow("大小", self.scale)
         form.addRow("", self.on_top)
         form.addRow("", self.auto)
+        for name, text in (
+            ("show_badges", "在桌寵腳邊顯示倒數"),
+            ("alert_sound", "提醒時播放聲音"),
+            ("alert_glow", "提醒時螢幕邊緣發光"),
+        ):
+            box = QCheckBox(text, checked=getattr(self.settings, name))
+            box.clicked.connect(lambda on, name=name: self._set(name, on))
+            form.addRow("", box)
         return form
+
+    def _set(self, name: str, on: bool) -> None:
+        setattr(self.settings, name, on)  # 等同於 self.settings.show_badges = on 這類寫法
+        self.app.data_changed()
 
     def _save_name(self) -> None:
         self.settings.name = self.name.text().strip() or "小夥伴"
         self.app.data_changed()
-
-    def _import_folder(self) -> None:
-        self._import(QFileDialog.getExistingDirectory(self, "選擇 Live2D 模型資料夾"))
-
-    def _import_file(self) -> None:
-        self._import(QFileDialog.getOpenFileName(self, "選擇模型", "", "Live2D 模型 (*.model3.json)")[0])
-
-    def _import(self, path: str) -> None:
-        if not path:
-            return  # 使用者按了取消
-        try:
-            name = models.import_model(Path(path), self.app.store.models_folder)
-        except (models.ImportFailed, OSError) as error:
-            return self.app.toast(str(error))
-        self._choose_model(name)
-
-    def _choose_model(self, name: str) -> None:
-        self.settings.model = name
-        self.app.load_model()
-        self.app.data_changed()
-
-    def _remove_model(self) -> None:
-        name = self.settings.model
-        if not name:
-            return self.app.toast("內建貓咪不能移除")
-        answer = QMessageBox.question(self, "移除模型", f"要移除「{name}」嗎？你原本的檔案不會受影響。")
-        if answer == QMessageBox.StandardButton.Yes:
-            self._choose_model("")
-            shutil.rmtree(self.app.store.models_folder / name, ignore_errors=True)
-            self.app.data_changed()
 
     # ---------- AI ----------
     def _ai_form(self) -> QFormLayout:
@@ -106,7 +80,7 @@ class SettingsTab(QScrollArea):
         self.persona = QPlainTextEdit(self.settings.ai_persona)
         self.persona.setFixedHeight(90)
         # 下拉選單太長時不要把整個面板撐寬
-        for box in (self.provider, self.url, self.model):
+        for box in (self.provider, self.url):
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
 
         self.ai_form = QFormLayout()
@@ -158,12 +132,10 @@ class SettingsTab(QScrollArea):
         self.app.toast("金鑰已刪除")
 
     def refresh(self) -> None:
-        self.model.clear()
-        self.model.addItem("內建貓咪", "")
-        for name in models.list_models(self.app.store.models_folder):
-            self.model.addItem(name, name)
-        self.model.setCurrentIndex(max(0, self.model.findData(self.settings.model)))
+        self.refresh_scale()
+        self.on_top.setChecked(self.settings.on_top)
+
+    def refresh_scale(self) -> None:
         self.scale.blockSignals(True)  # 暫停訊號，避免「更新滑桿→觸發縮放→又更新滑桿」
         self.scale.setValue(round(self.settings.scale * 100))
         self.scale.blockSignals(False)
-        self.on_top.setChecked(self.settings.on_top)

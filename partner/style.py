@@ -8,11 +8,12 @@ DARK = {"bg": "#18211f", "card": "#22302c", "ink": "#e8efec", "soft": "#a2b3ae",
 # {{ }} 是為了在 format 之後留下真正的大括號
 QSS = """
 QWidget {{ font-family: "Microsoft JhengHei UI"; font-size: 14px; color: {ink}; }}
-Panel, QScrollArea, QScrollArea > QWidget > QWidget, QMessageBox {{ background: {bg}; }}
+Panel, QScrollArea, QScrollArea > QWidget > QWidget, QDialog {{ background: {bg}; }}
 QTabWidget::pane {{ border: 0; border-top: 1px solid {line}; background: {bg}; }}
 QTabBar::tab {{ padding: 9px 8px; color: {soft}; background: {bg}; border-bottom: 3px solid transparent; }}
 QTabBar::tab:selected {{ color: {ink}; border-bottom-color: {main}; font-weight: bold; }}
 QPushButton {{ background: {main}; color: {on}; border: 1px solid {main}; border-radius: 7px; padding: 6px 12px; }}
+QPushButton:default {{ background: {main}; color: {on}; }}
 QPushButton:hover {{ border-color: {ink}; }}
 QPushButton:focus {{ border: 1px solid {ink}; }}
 QPushButton:disabled {{ background: {line}; color: {soft}; border-color: {line}; }}
@@ -41,6 +42,9 @@ QLabel#user, QLabel#assistant {{ border-radius: 10px; padding: 8px 12px; }}
 QLabel#user {{ background: {main}; color: {on}; margin: 5px 0 5px 60px; }}
 QLabel#assistant {{ background: {card}; border: 1px solid {line}; margin: 5px 60px 5px 0; }}
 QLabel#toast {{ background: {ink}; color: {bg}; border-radius: 9px; padding: 10px 14px; }}
+QFrame#alert {{ background: {card}; border: 3px solid #f2b134; border-radius: 18px; }}
+QLabel#alertTitle {{ font-size: 26px; font-weight: bold; }}
+QLabel#alertBody {{ font-size: 18px; }}
 QCalendarWidget QWidget {{ alternate-background-color: {bg}; background: {card}; }}
 QCalendarWidget QToolButton {{ color: {ink}; background: transparent; padding: 5px 8px; }}
 QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url("{assets}/left.svg"); }}

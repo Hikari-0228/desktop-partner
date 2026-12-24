@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .looks import Look, Outfit
 from .schedule import Item, Timer
 
 
@@ -16,6 +17,9 @@ class Settings:
     y: int | None = None
     scale: float = 1.0
     on_top: bool = True
+    show_badges: bool = True  # 在桌寵腳邊顯示倒數
+    alert_sound: bool = True
+    alert_glow: bool = True  # 提醒時整個螢幕邊緣發光
     model: str = ""  # 目前使用的 Live2D 模型資料夾名稱，空字串代表內建貓咪
     # 以下是 AI 聊天的設定；金鑰不放這裡，見 ai.py
     ai_provider: str = "claude"
@@ -35,6 +39,7 @@ class Store:
         self.items: list[Item] = []
         self.timers: list[Timer] = []
         self.chat: list[dict] = []
+        self.looks: dict[str, Look] = {}  # 角色名稱 → 表情與衣裝
         self.models_folder.mkdir(parents=True, exist_ok=True)
         self._load()
 
@@ -47,11 +52,19 @@ class Store:
             items = [Item(**i) for i in data["items"]]
             timers = [Timer(**t) for t in data["timers"]]
             chat = data["chat"]
-        except (ValueError, KeyError, TypeError):
+            # 舊版的檔案沒有 looks，所以用 get 給一個預設值
+            looks = {name: _read_look(look) for name, look in data.get("looks", {}).items()}
+        except (ValueError, KeyError, TypeError, AttributeError):
             # 檔案壞了就改名留著，不直接覆蓋掉使用者的資料
             self.file.replace(self.file.with_name(f"data.broken-{datetime.now():%Y%m%d%H%M%S}.json"))
             return
         self.settings, self.items, self.timers, self.chat = settings, items, timers, chat
+        self.looks = looks
+
+    @property
+    def look(self) -> Look:
+        """目前角色的表情與衣裝；還沒有的話就新增一份。"""
+        return self.looks.setdefault(self.settings.model, Look())
 
     def save(self) -> None:
         data = {
@@ -59,11 +72,17 @@ class Store:
             "items": [asdict(i) for i in self.items],
             "timers": [asdict(t) for t in self.timers],
             "chat": self.chat[-500:],
+            "looks": {name: asdict(look) for name, look in self.looks.items()},
         }
         # 先寫到暫存檔再換名，就算寫到一半斷電，原本的檔案也還在
         temp = self.file.with_suffix(".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=_to_json), encoding="utf-8")
         os.replace(temp, self.file)
+
+
+def _read_look(data: dict) -> Look:
+    outfits = [Outfit(**o) for o in data.pop("outfits")]
+    return Look(outfits=outfits, **data)
 
 
 # JSON 不認得 datetime 和 timedelta，所以存檔時換成小字典，讀檔時再換回來

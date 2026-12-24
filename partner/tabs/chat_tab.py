@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 from .. import ai
+from ..looks import short_names
 from ..worker import Worker
 from .common import ListArea, button, row, text_label
 
@@ -78,10 +79,14 @@ class ChatTab(QWidget):
         store.chat.append({"role": "user", "content": text})
         self.input.clear()
         history = list(store.chat)
+        # 給 AI 看的表情名稱 → 模型裡真正的名稱
+        faces = self.app.pet.live.faces if self.app.pet.live else []
+        self.moods = {short: name for name, short in short_names(faces).items()}
+        moods = list(self.moods)
 
         def job(worker):
             parts = []
-            for part in ai.stream_reply(store.settings, history):
+            for part in ai.stream_reply(store.settings, history, moods):
                 if worker.isInterruptionRequested():
                     break
                 parts.append(part)
@@ -95,16 +100,21 @@ class ChatTab(QWidget):
         self.action.setText("停止")
         self._show_log()
         self.app.pet.say("讓我想想…", 0)
+        self.app.pet.feel("thinking", 60)
         self.worker.start()
 
     def _show_progress(self, text: str) -> None:
-        self.reply.setText(text)
+        self.reply.setText(ai.split_mood(text)[1] or "…")
         self._scroll_down()
 
     def _finished(self, text: str) -> None:
+        mood, text = ai.split_mood(text)
         if text:
             self.app.store.chat.append({"role": "assistant", "content": text})
-        self.app.pet.say(text, 9)
+        self.app.pet.say(text, max(9, len(text) / 6))  # 字越多，停留越久
+        self.app.pet.feel("reply", 8)
+        if mood in self.moods:
+            self.app.pet.show_face(self.moods[mood])
         self._done()
 
     def _failed(self, message: str, text: str) -> None:
@@ -112,7 +122,8 @@ class ChatTab(QWidget):
         self.app.store.chat.pop()
         if not self.input.toPlainText():
             self.input.setPlainText(text)
-        self.app.pet.say("")
+        self.app.pet.say(message, 9)
+        self.app.pet.feel("error")
         self._done()
         self.app.toast(message)
 

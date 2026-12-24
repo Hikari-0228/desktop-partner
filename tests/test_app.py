@@ -12,8 +12,10 @@ from PySide6.QtTest import QTest
 
 from partner import ai, models
 from partner.app import PartnerApp
-from partner.schedule import Item
+from partner.looks import Outfit
+from partner.schedule import Item, Timer
 from partner.store import Store
+from partner.tabs.switch_dialog import SwitchDialog
 
 
 @pytest.fixture
@@ -23,7 +25,6 @@ def app(qt, tmp_path):
     QTest.qWait(50)
     yield app
     app.shutdown()
-    app.clock.stop()
     app.panel.close()
     app.pet.close()
     app.tray.hide()
@@ -60,6 +61,30 @@ def test_reminder_makes_pet_talk(app):
     app.store.items.append(Item("喝水", at=datetime.now()))
     app.check_reminders()
     assert app.pet.isVisible() and "喝水" in app.pet.bubble
+    assert app.pet.confetti and app.alerter.card.isVisible()
+    app.pet.grab()  # 畫一次，確認特效不會出錯
+    QTest.mouseClick(app.pet, Qt.MouseButton.LeftButton, pos=QPoint(150, 340))
+    assert not app.pet.confetti and not app.alerter.active and app.pet.bubble == ""
+
+
+def test_snooze_starts_a_timer(app):
+    app.store.timers.append(Timer.start("番茄鐘", 0, datetime.now()))
+    app.check_reminders()
+    app.alerter.snooze()
+    assert [t.label for t in app.store.timers] == ["番茄鐘"] and not app.alerter.active
+
+
+def test_badge_shows_remaining_time(app):
+    app.store.timers.append(Timer.start("番茄鐘", 25, datetime.now()))
+    app.tick()
+    assert "番茄鐘" in app.pet.badges[0][0] and "番茄鐘" in app.tray.toolTip() and app.pet.base == "focus"
+    app.panel.hide()
+    app.pet.grab()
+    QTest.mouseClick(app.pet, Qt.MouseButton.LeftButton, pos=app.pet.badge_area.center().toPoint())
+    assert app.panel.isVisible()
+    app.store.settings.show_badges = False
+    app.tick()
+    assert app.pet.badges == []
 
 
 def test_drag_click_and_double_click(app):
@@ -129,6 +154,23 @@ def test_real_model(app):
     assert app.pet.live
     assert app.pet.frame.pixelColor(1, 1).alpha() == 0  # 角落透明
     assert app.pet.frame.pixelColor(app.pet.frame.rect().center()).alpha() == 255
+
+    tab, look = app.panel.pages["look"], app.store.look
+    app.open_panel("look")
+    QTest.qWait(50)
+    if app.pet.live.faces:
+        tab._set_face("click", app.pet.live.faces[0])
+        assert Store(app.store.folder).look.faces["click"] == app.pet.live.faces[0]
+    dialog = SwitchDialog(tab, app.pet.live, look.outfit, models.part_names(app.character))
+    part = app.pet.live.parts()[0]
+    dialog.draft.hidden.append(part)
+    look.outfits.append(Outfit("新搭配", hidden=dialog.result_outfit().hidden))
+    tab.wear("新搭配")
+    QTest.qWait(100)
+    assert app.pet.live and look.outfit.hidden == [part]
+    app.pet.set_scale(1.5)
+    QTest.qWait(200)
+    assert app.pet.frame.pixelColor(1, 1).alpha() == 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="只有 Windows 需要檢查")

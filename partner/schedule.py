@@ -29,15 +29,27 @@ class Item:
     repeat: str = "none"
     done: bool = False
     notified: bool = False  # 已經提醒過了嗎？避免同一件事一直跳通知
+    first: datetime | None = None  # 重複的待辦第一次的時間，用來推算之後每一次
     id: str = field(default_factory=new_id)
 
     def toggle(self, now: datetime) -> None:
         """勾選或取消勾選。重複的待辦完成後，會直接排到下一次。"""
         if self.repeat != "none" and self.at and not self.done:
-            self.at = next_time(self.at, self.repeat, max(now, self.at))
-            self.notified = False
+            self.advance(max(now, self.at))
         else:
             self.done = not self.done
+
+    def advance(self, after: datetime) -> None:
+        """排到 after 之後的下一次。"""
+        # 一律從第一次開始算：如果從上一次算，1/31 → 2/28 之後就會永遠停在 28 號
+        self.first = self.first or self.at
+        self.at = next_time(self.first, self.repeat, after)
+        self.notified = False
+
+    def catch_up(self, now: datetime) -> None:
+        """重複的待辦就算沒打勾，到了下一次的時間也要再提醒。"""
+        while self.repeat != "none" and next_time(self.first or self.at, self.repeat, self.at) <= now:
+            self.advance(self.at)
 
 
 @dataclass
@@ -47,11 +59,13 @@ class Timer:
     label: str
     ends_at: datetime | None
     left: timedelta | None = None
+    total: timedelta | None = None  # 總長度，用來畫進度條
     id: str = field(default_factory=new_id)
 
     @classmethod
     def start(cls, label: str, minutes: float, now: datetime) -> "Timer":
-        return cls(label=label or "計時器", ends_at=now + timedelta(minutes=minutes))
+        total = timedelta(minutes=minutes)
+        return cls(label=label or "計時器", ends_at=now + total, total=total)
 
     @property
     def paused(self) -> bool:
@@ -60,6 +74,10 @@ class Timer:
     def remaining(self, now: datetime) -> timedelta:
         left = self.left if self.paused else self.ends_at - now
         return max(left, timedelta(0))
+
+    def progress(self, now: datetime) -> float | None:
+        """已經過了多少，0 到 1 之間；舊版存下來的計時器沒有總長度，回傳 None。"""
+        return 1 - self.remaining(now) / self.total if self.total else None
 
     def toggle(self, now: datetime) -> None:
         """暫停／繼續。"""
@@ -99,6 +117,8 @@ def collect_due(items: list[Item], timers: list[Timer], now: datetime) -> list[t
             due.append(("timer", "時間到", timer.label))
             timers.remove(timer)
     for item in items:
+        if item.at and not item.done:
+            item.catch_up(now)
         if item.done or item.notified or item.at is None or item.at > now:
             continue
         if now - item.at > timedelta(minutes=5):
@@ -108,3 +128,28 @@ def collect_due(items: list[Item], timers: list[Timer], now: datetime) -> list[t
         due.append((item.kind, title, item.title))
         item.notified = True
     return due
+
+
+def clock_text(left: timedelta) -> str:
+    """把剩餘時間寫成 24:59 或 1:05:00。"""
+    # 加 0.999 再取整數是「無條件進位」，倒數才不會一開始就少一秒
+    seconds = int(left.total_seconds() + 0.999)
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
+
+
+def badges(items: list[Item], timers: list[Timer], now: datetime) -> list[tuple[str, float | None]]:
+    """桌寵腳邊要顯示的小標籤，回傳 (文字, 進度) 的清單，最多三個。
+
+    先列計時器（快結束的在前），再列一小時內的待辦和行程。
+    """
+    result = []
+    for timer in sorted(timers, key=lambda t: (t.paused, t.remaining(now))):
+        state = "（暫停）" if timer.paused else ""
+        result.append((f"{timer.label}{state} {clock_text(timer.remaining(now))}", timer.progress(now)))
+    soon = [i for i in items if not i.done and i.at and now < i.at <= now + timedelta(hours=1)]
+    for item in sorted(soon, key=lambda i: i.at):
+        minutes = int((item.at - now).total_seconds() / 60 + 0.999)
+        result.append((f"{item.title} {minutes} 分鐘後", None))
+    return result[:3]

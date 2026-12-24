@@ -2,13 +2,17 @@
 
 import signal
 import sys
+import time
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QLibraryInfo, QLocale, QLockFile, QObject, Qt, QTimer, QTranslator
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import models, schedule, worker
+from .alert import SNOOZE, Alerter
+from .looks import Look
 from .panel import TABS, Panel
 from .paths import ASSETS, data_folder
 from .pet_window import PetWindow
@@ -32,6 +36,13 @@ class PartnerApp(QObject):
         self.pet.files_dropped.connect(self.open_pdf)
         self.pet.changed.connect(self._pet_changed)
 
+        self.pet.badge_clicked.connect(lambda: self.open_panel("timer" if self.store.timers else "todo"))
+
+        self.alerter = Alerter(store.settings)
+        self.alerter.dismissed.connect(self._alarm_ended)
+        self.alerter.snoozed.connect(self._snooze)
+        self.pet.alarm_clicked.connect(self.alerter.dismiss)
+
         # 系統匣（螢幕右下角）的小圖示
         self.tray = QSystemTrayIcon(QIcon(str(ASSETS / "icon.png")))
         self.tray.setToolTip("桌寵小工具助手")
@@ -44,8 +55,8 @@ class PartnerApp(QObject):
         self.load_model()
         self.pet.show()
 
-        # 每秒檢查一次有沒有該提醒的事
-        self.clock = QTimer(self, interval=1000, timeout=self.check_reminders)
+        # 每秒檢查好幾次，倒數的數字才不會跳秒
+        self.clock = QTimer(self, interval=250, timeout=self.tick)
         self.clock.start()
 
     # ---------- 資料 ----------
@@ -57,18 +68,67 @@ class PartnerApp(QObject):
 
     def _pet_changed(self) -> None:
         self.store.save()
-        self.panel.pages["settings"].refresh()
+        self.panel.pages["settings"].refresh_scale()
 
     def load_model(self) -> None:
-        name = self.store.settings.model
-        file = self.store.models_folder / name / models.ENTRY if name else None
+        self.pet.look = self.store.look
         try:
-            self.pet.use_model(file)
-        except Exception as error:  # 模型壞掉或顯示卡不支援，都退回內建貓咪
+            self.pet.use_model(self.model_file())
+        except Exception as error:  # 模型壞掉或顯示卡不支援
             print(f"模型載入失敗：{error}", file=sys.stderr)
+            if self.store.look.outfit.folder:  # 只是衣服有問題，先換回原本的衣服
+                self.store.look.wearing = ""
+                self.load_model()
+                self.pet.say(f"這套衣服載入失敗：{error}", 9)
+                return
             self.store.settings.model = ""
+            self.pet.look = Look()
             self.pet.use_model(None)
             self.pet.say(f"模型載入失敗：{error}", 9)
+
+    @property
+    def character(self) -> Path | None:
+        """目前角色的資料夾；使用內建貓咪時是 None。"""
+        name = self.store.settings.model
+        return self.store.models_folder / name if name else None
+
+    def model_file(self) -> Path | None:
+        if not self.character:
+            return None
+        folder = self.store.look.outfit.folder
+        return (models.outfits_folder(self.character) / folder if folder else self.character) / models.ENTRY
+
+    # ---------- 時間與提醒 ----------
+    def tick(self) -> None:
+        self.check_reminders()
+        now = datetime.now()
+        store = self.store
+        badges = schedule.badges(store.items, store.timers, now)
+        self.pet.set_badges(badges if store.settings.show_badges else [])
+        self.tray.setToolTip("\n".join([store.settings.name, *(text for text, _ in badges)]))
+        self.pet.set_base(self._situation(now))
+
+    def _situation(self, now: datetime) -> str:
+        """判斷現在屬於哪一種持續的情況，越前面越優先。"""
+        if any(not timer.paused for timer in self.store.timers):
+            return "focus"
+        if time.monotonic() - self.pet.last_touch > 600:
+            return "lonely"
+        if now.hour >= 23 or now.hour < 5:
+            return "late"
+        return "idle"
+
+    def _alarm_ended(self) -> None:
+        self.pet.set_alarm(False)
+        self.pet.say("")
+
+    def _snooze(self, names: list[str]) -> None:
+        for name in names:
+            self.store.timers.append(schedule.Timer.start(name, SNOOZE, datetime.now()))
+        self.data_changed()
+
+    def notify(self, title: str, body: str) -> None:
+        self.tray.showMessage(title, body, QIcon(str(ASSETS / "icon.png")))
 
     def check_reminders(self) -> None:
         due = schedule.collect_due(self.store.items, self.store.timers, datetime.now())
@@ -76,13 +136,16 @@ class PartnerApp(QObject):
             return
         self.data_changed()
         self.pet.show()
-        self.pet.react()
-        self.pet.say("\n".join(f"{title}：{body}" for _, title, body in due), 15)
+        self.pet.feel(due[0][0], 12)  # 第一個值是種類：timer、todo 或 event，和情況的代號一樣
+        self.pet.set_alarm(True)
+        self.pet.say("\n".join(f"{title}：{body}" for _, title, body in due), 0)
+        self.alerter.alert([(title, body) for _, title, body in due], self.pet.screen())
         for _, title, body in due:
-            self.tray.showMessage(title, body, QIcon(str(ASSETS / "icon.png")))
+            self.notify(title, body)
 
     # ---------- 視窗 ----------
     def open_panel(self, tab: str = "") -> None:
+        self.pet.last_touch = time.monotonic()
         if tab:
             self.panel.open_tab(tab)
         if not self.panel.isVisible():
@@ -150,6 +213,8 @@ class PartnerApp(QObject):
             self.open_panel()
 
     def shutdown(self) -> None:
+        self.clock.stop()
+        self.alerter.dismiss()
         self.pet.frame_timer.stop()
         worker.wait_all()
         self.pet.use_model(None)

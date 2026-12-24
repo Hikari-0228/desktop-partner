@@ -1,12 +1,15 @@
 """桌寵本體：一個沒有邊框、背景透明的視窗。"""
 
 import random
+import time
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
+from .effects import Confetti, paint_badge
+from .looks import SITUATIONS, Look, pick
 from .paths import ASSETS
 
 BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
@@ -21,6 +24,8 @@ class PetWindow(QWidget):
     menu_requested = Signal(object)
     files_dropped = Signal(list)
     changed = Signal()  # 位置或大小改變，需要存檔
+    badge_clicked = Signal()
+    alarm_clicked = Signal()  # 提醒中被點了一下，代表使用者看到了
 
     def __init__(self, settings):
         super().__init__()
@@ -31,6 +36,12 @@ class PetWindow(QWidget):
         self.gaze = QPointF(0, 0)  # 視線方向，x 和 y 都在 -1 到 1 之間
         self.ticks = 0
         self.hop = 0
+        self.look = Look()
+        self.base = "idle"  # 目前持續中的情況，見 looks.py 的 SITUATIONS
+        self.badges = []  # (文字, 進度)
+        self.badge_area = QRectF()
+        self.confetti = None  # 提醒中才會有
+        self.last_touch = time.monotonic()
         self.bubble = ""
         self.press = None  # 滑鼠按下時的 (滑鼠位置, 視窗位置)
         self.dragging = False
@@ -98,7 +109,47 @@ class PetWindow(QWidget):
             from .live2d_view import Live2DView
 
             self.live = Live2DView(model_file, self._pixels())
+            self.live.wear(self.look.outfit)
+            self.look.fill_defaults(self.live.faces, list(self.live.moves))
+            self.refresh_base()
         self.update()
+
+    # ---------- 表情 ----------
+    def set_base(self, situation: str) -> None:
+        """切換持續的情況，例如開始計時、進入深夜。"""
+        if situation != self.base:
+            self.base = situation
+            self.refresh_base()
+
+    def refresh_base(self) -> None:
+        if self.live:
+            self.live.set_base(*self._choices(self.base))
+
+    def _choices(self, situation: str) -> tuple[str, str]:
+        face = pick(self.look.faces.get(situation, ""), self.live.faces)
+        move = pick(self.look.moves.get(situation, ""), list(self.live.moves))
+        if SITUATIONS[situation].lasting and not face:
+            face = pick(self.look.faces.get("idle", ""), self.live.faces)  # 沒設定就跟平常一樣
+        return face, move
+
+    def feel(self, situation: str, seconds: float = 5) -> None:
+        """遇到某個情況時的反應：依照設定換表情、做動作。"""
+        if self.live:
+            self.live.show(*self._choices(situation), seconds)
+        elif situation not in ("drag", "thinking"):
+            self.hop = 20
+
+    def show_face(self, face: str, seconds: float = 8) -> None:
+        """直接指定表情，用在預覽和 AI 挑選表情時。"""
+        if self.live and face in self.live.faces:
+            self.live.show(face, "", seconds)
+
+    def set_alarm(self, on: bool) -> None:
+        self.confetti = Confetti() if on else None
+        self.update()
+
+    def set_badges(self, badges: list[tuple[str, float | None]]) -> None:
+        self.badges = badges
 
     # ---------- 動畫 ----------
     def _body(self) -> QRectF:
@@ -109,6 +160,8 @@ class PetWindow(QWidget):
             return
         self.ticks += 1
         self.hop = max(0, self.hop - 1)
+        if self.confetti and not self.hop:
+            self.hop = 20  # 提醒中會一直跳，直到有人理它
         mouse = QPointF(self.mapFromGlobal(QCursor.pos()))
         face = QPointF(self.width() / 2, BUBBLE + (self.height() - BUBBLE) / 4)
         self.gaze = QPointF(
@@ -130,19 +183,38 @@ class PetWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         if self.live and self.frame:
-            painter.drawImage(self._body(), self.frame)
+            painter.drawImage(self._body().translated(0, self._hop_height()), self.frame)
         else:
             self._paint_cat(painter)
+        if self.confetti:
+            self.confetti.paint(painter, QRectF(self.rect()))
+        self._paint_badges(painter)
         if self.bubble:
             self._paint_bubble(painter)
+
+    def _hop_height(self) -> float:
+        """每 10 格跳一下；往上是負的。"""
+        return abs(self.hop % 10 - 5) * 3 - 15 if self.hop else 0
+
+    def _paint_badges(self, painter: QPainter) -> None:
+        painter.setFont(QFont("Microsoft JhengHei UI", 11, QFont.Weight.Bold))
+        metrics = QFontMetrics(painter.font())
+        limit = self.width() - 16
+        height = metrics.height() + 10
+        top = self.height() - 4 - len(self.badges) * (height + 4)
+        self.badge_area = QRectF(0, top, self.width(), self.height() - top)
+        for text, progress in self.badges:
+            text = metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, limit - 28)
+            width = metrics.horizontalAdvance(text) + 28
+            paint_badge(painter, QRectF((self.width() - width) / 2, top, width, height), text, progress)
+            top += height + 4
 
     def _paint_cat(self, painter: QPainter) -> None:
         painter.save()
         body = self._body()
         painter.translate(body.topLeft())
         painter.scale(body.width() / BODY.width(), body.height() / BODY.height())
-        if self.hop:
-            painter.translate(0, abs(self.hop % 10 - 5) * 3 - 15)  # 跳兩下
+        painter.translate(0, self._hop_height())
         self._paint_part(painter, "body")
         painter.translate(self.gaze.x() * 9, self.gaze.y() * 7)  # 頭往滑鼠的方向偏
         self._paint_part(painter, "head")
@@ -174,15 +246,10 @@ class PetWindow(QWidget):
             self.bubble_timer.start(int(seconds * 1000))
         self.update()
 
-    def react(self) -> None:
-        if self.live:
-            self.live.react()
-        else:
-            self.hop = 20
-
     # ---------- 滑鼠：拖曳、單擊、雙擊、右鍵、滾輪 ----------
     # 透明的地方不必特別處理：Windows 會自動把點擊傳給底下的視窗
     def mousePressEvent(self, event) -> None:
+        self.last_touch = time.monotonic()
         if event.button() == Qt.MouseButton.LeftButton:
             self.press = (event.globalPosition().toPoint(), self.pos())
             self.dragging = False
@@ -193,6 +260,8 @@ class PetWindow(QWidget):
         start, origin = self.press
         moved = event.globalPosition().toPoint() - start
         if self.dragging or moved.manhattanLength() > 5:  # 手抖一點點不算拖曳
+            if not self.dragging:
+                self.feel("drag")
             self.dragging = True
             self.move(origin + moved)
 
@@ -202,6 +271,10 @@ class PetWindow(QWidget):
         self.press = None
         if self.dragging:
             self._remember()
+        elif self.confetti:
+            self.alarm_clicked.emit()
+        elif self.badges and self.badge_area.contains(event.position()):
+            self.badge_clicked.emit()
         else:
             self.click_timer.start()  # 先等一下，確認不是雙擊
 
@@ -211,7 +284,7 @@ class PetWindow(QWidget):
             self.open_requested.emit()
 
     def _clicked(self) -> None:
-        self.react()
+        self.feel("click")
         self.say(random.choice(GREETINGS))
 
     def contextMenuEvent(self, event) -> None:

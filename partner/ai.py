@@ -53,7 +53,27 @@ def recent(chat: list[dict]) -> list[dict]:
     return messages
 
 
-def stream_reply(settings: Settings, chat: list[dict]) -> Iterator[str]:
+def ask_for_mood(faces: list[str]) -> str:
+    """請 AI 在回覆開頭附上表情，這樣桌寵的臉就能配合說話內容。"""
+    if not faces:
+        return ""
+    names = "、".join(faces)
+    return f"\n\n每次回覆的最開頭，先用半形方括號寫出一個最符合你此刻心情的表情，例如 [{faces[0]}]，然後才是回覆內容。只能從這些選：{names}"
+
+
+def split_mood(text: str) -> tuple[str, str]:
+    """把「[開心] 你好」拆成（開心, 你好）。
+
+    還在串流、只收到「[開」時，先回傳空的內容，避免畫面閃過半截括號。
+    """
+    text = text.lstrip()
+    if not text.startswith("["):
+        return "", text
+    mood, closed, rest = text[1:].partition("]")
+    return (mood.strip(), rest.lstrip()) if closed else ("", "")
+
+
+def stream_reply(settings: Settings, chat: list[dict], faces: list[str] = ()) -> Iterator[str]:
     """一段一段產生 AI 的回覆。
 
     用 yield 的函式叫做「產生器」：每收到一小段文字就先交出去，
@@ -61,10 +81,11 @@ def stream_reply(settings: Settings, chat: list[dict]) -> Iterator[str]:
     """
     model = settings.ai_models[settings.ai_provider]
     key = get_key(settings.ai_provider)
+    persona = settings.ai_persona + ask_for_mood(list(faces))
     if settings.ai_provider == "claude":
-        yield from _claude(key, model, settings.ai_persona, recent(chat))
+        yield from _claude(key, model, persona, recent(chat))
     else:
-        yield from _openai(key, settings.ai_url, model, settings.ai_persona, recent(chat))
+        yield from _openai(key, settings.ai_url, model, persona, recent(chat))
 
 
 def _claude(key: str, model: str, persona: str, messages: list[dict], base_url: str | None = None) -> Iterator[str]:

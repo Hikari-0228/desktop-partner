@@ -62,11 +62,18 @@ class PdfTab(QWidget):
     def convert(self) -> None:
         files, merge = list(self.files), self.merge.isChecked()
         self.setEnabled(False)
-        self.go.setText("轉換中…")
-        worker = Worker(lambda _worker: pdf.convert(files, merge))
+        self._show_progress(0, len(files))
+        # 背景執行緒不能直接碰畫面，所以透過 progress 訊號回報
+        worker = Worker(lambda w: pdf.convert(files, merge, w.progress.emit))
+        worker.progress.connect(lambda done: self._show_progress(done, len(files)))
         worker.succeeded.connect(self._finished)
         worker.failed.connect(lambda message: self._finished([(files[0], message)]))
         worker.start()
+
+    def _show_progress(self, done: int, total: int) -> None:
+        text = f"轉換中…（{done + 1}／{total}）"
+        self.go.setText(text)
+        self.app.pet.say(text, 0)
 
     def _finished(self, results: list[tuple[Path, str]]) -> None:
         self.setEnabled(True)
@@ -74,8 +81,12 @@ class PdfTab(QWidget):
         self.files, self.results = [], results
         self.refresh()
         done = sum(1 for _, error in results if not error)
-        if done:
-            self.app.pet.say(f"轉好 {done} 份 PDF 了！")
+        failed = len(results) - done
+        text = "、".join(filter(None, [done and f"轉好 {done} 份 PDF 了！", failed and f"有 {failed} 個檔案失敗"]))
+        self.app.pet.say(text, 9)
+        self.app.pet.feel("pdf" if done else "error")
+        if not self.app.panel.isActiveWindow():  # 正在做別的事時，另外跳出系統通知
+            self.app.notify("轉 PDF", text)
 
     def _remove(self, file: Path) -> None:
         self.files.remove(file)

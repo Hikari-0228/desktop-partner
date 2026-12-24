@@ -5,18 +5,10 @@ from datetime import datetime
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDoubleSpinBox, QLineEdit, QVBoxLayout, QWidget
 
-from ..schedule import Timer
+from ..schedule import Timer, clock_text
 from .common import ListArea, button, list_row, row, text_label
 
 PRESETS = [("休息", 5), ("番茄鐘", 25), ("專注", 50)]
-
-
-def clock_text(timer: Timer) -> str:
-    # 加 0.999 再取整數是「無條件進位」，倒數才不會一開始就少一秒
-    seconds = int(timer.remaining(datetime.now()).total_seconds() + 0.999)
-    hours, rest = divmod(seconds, 3600)
-    minutes, seconds = divmod(rest, 60)
-    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes:02}:{seconds:02}"
 
 
 class TimerTab(QWidget):
@@ -46,7 +38,7 @@ class TimerTab(QWidget):
 
     def _tick(self) -> None:
         for timer, label in self.clocks:
-            label.setText(clock_text(timer))
+            label.setText(clock_text(timer.remaining(datetime.now())))
 
     def _row(self, timer: Timer) -> QWidget:
         def toggle():
@@ -57,7 +49,7 @@ class TimerTab(QWidget):
             self.app.store.timers.remove(timer)
             self.app.data_changed()
 
-        clock = text_label(clock_text(timer), "clock")
+        clock = text_label(clock_text(timer.remaining(datetime.now())), "clock")
         self.clocks.append((timer, clock))
         pause = button("繼續" if timer.paused else "暫停", toggle, plain=True)
         return list_row(clock, text_label(timer.label), pause, button("刪除", delete, plain=True), stretch=1)

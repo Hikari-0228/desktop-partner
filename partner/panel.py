@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 from .tabs.calendar_tab import CalendarTab
 from .tabs.chat_tab import ChatTab
+from .tabs.look_tab import LookTab
 from .tabs.pdf_tab import PdfTab
 from .tabs.settings_tab import SettingsTab
 from .tabs.timer_tab import TimerTab
@@ -20,6 +21,7 @@ TABS = {
     "timer": ("計時", TimerTab),
     "pdf": ("PDF", PdfTab),
     "chat": ("聊天", ChatTab),
+    "look": ("角色", LookTab),
     "settings": ("設定", SettingsTab),
 }
 

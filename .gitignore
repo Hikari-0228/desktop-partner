@@ -2,3 +2,15 @@
 __pycache__/
 .pytest_cache/
 *.pyc
+
+# Live2D 模型通常有版權，不要推上 GitHub
+*.moc3
+*.model3.json
+*.motion3.json
+*.exp3.json
+*.physics3.json
+*.pose3.json
+*.cdi3.json
+*.userdata3.json
+/models/
+/outfits/

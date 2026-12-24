@@ -159,7 +159,7 @@ def convert_one(source: Path, target: Path) -> None:
         raise ConvertFailed(f"不支援 {kind or '這種'} 檔案")
 
 
-def convert(files: list[Path], merge: bool) -> list[tuple[Path, str]]:
+def convert(files: list[Path], merge: bool, on_progress=lambda done: None) -> list[tuple[Path, str]]:
     """轉換一批檔案，結果存在原檔旁邊。
 
     回傳 (檔案, 錯誤訊息) 的清單；成功時檔案是新的 PDF，錯誤訊息是空字串。
@@ -168,6 +168,7 @@ def convert(files: list[Path], merge: bool) -> list[tuple[Path, str]]:
     parts = []  # 合併模式下，先收集每一份轉好的 PDF
     with tempfile.TemporaryDirectory() as folder:
         for number, source in enumerate(files):
+            on_progress(number)  # 告訴外面已經處理完幾個
             temp = Path(folder) / f"{number}.pdf"
             try:
                 if source.suffix.lower() == ".pdf" and not merge:
