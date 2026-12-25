@@ -1,5 +1,7 @@
 """判斷使用者點到角色的哪個地方（純 Python，沒有視窗程式碼）。"""
 
+import math
+from collections import deque
 from dataclasses import dataclass
 
 
@@ -48,3 +50,36 @@ def place_on_cat(x: float, y: float) -> str:
     if y < 300:
         return "face"
     return "hand" if y > 375 else "body"  # 貓咪的腳掌當作手，可以握手
+
+
+class Strength:
+    """量出拖曳的力道：看最近一小段時間裡，滑鼠總共走了多遠。
+
+    來回甩動時，起點和終點可能很近，所以要累加每一小步的距離，不能只看頭尾。
+    """
+
+    WINDOW = 0.3  # 只看最近幾秒
+    SOFT, HARD = 300, 1500  # 每秒移動幾個像素：低於 SOFT 算輕，高於 HARD 算用力
+
+    def __init__(self):
+        self.steps: deque[tuple[float, float]] = deque()  # (時間, 距離)
+        self.last = None
+        self.start = None
+
+    def add(self, x: float, y: float, now: float) -> None:
+        if self.last:
+            self.steps.append((now, math.dist(self.last, (x, y))))
+        else:
+            self.start = now
+        self.last = (x, y)
+        while self.steps and now - self.steps[0][0] > self.WINDOW:
+            self.steps.popleft()
+
+    def level(self, now: float) -> str:
+        """回傳情況的代號；剛開始拖、還量不準時是空字串。"""
+        if self.start is None or now - self.start < self.WINDOW:
+            return ""
+        speed = sum(distance for _, distance in self.steps) / self.WINDOW
+        if speed < self.SOFT:
+            return "drag_soft"
+        return "drag_hard" if speed > self.HARD else "drag"

@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 
 from partner import ai, models
 from partner.app import PartnerApp
+from partner.lines import LINES
 from partner.looks import Outfit
 from partner.schedule import Item, Timer
 from partner.store import Store
@@ -113,6 +114,37 @@ def test_clicking_different_places(app):
     for _ in range(2):
         pet._clicked()
     assert felt[-1] == "teased"
+
+
+def test_right_click_opens_menu_but_holding_pets(app):
+    pet, menus, spot = app.pet, [], QPoint(150, 250)
+    pet.menu_requested.disconnect()
+    pet.menu_requested.connect(menus.append)
+    right = Qt.MouseButton.RightButton
+    QTest.mouseClick(pet, right, pos=spot)
+    assert len(menus) == 1 and not pet.petting
+
+    QTest.mousePress(pet, right, pos=spot)
+    wait_until(lambda: pet.petting)
+    for i in range(24):
+        pet.mouseMoveEvent(_move(pet, spot + QPoint(50 if i % 2 else -50, 0)))
+    pet.grab()
+    assert pet.hearts.hearts and pet.bubble in LINES["petting"]
+    QTest.mouseRelease(pet, right, pos=spot)
+    assert not pet.petting and len(menus) == 1 and pet.bubble in LINES["petting_end"]
+
+
+def test_dragging_hard(app):
+    pet, spot = app.pet, QPoint(150, 340)
+    QTest.mousePress(pet, Qt.MouseButton.LeftButton, pos=spot)
+    end = time.time() + 0.6
+    while time.time() < end:  # 用力左右甩
+        for x in (-150, 150):
+            pet.mouseMoveEvent(_move(pet, spot + QPoint(x, 0)))
+            QTest.qWait(10)
+    assert pet.drag_level == "drag_hard" and pet.bubble in LINES["drag_hard"]
+    QTest.mouseRelease(pet, Qt.MouseButton.LeftButton, pos=spot)
+    assert pet.bubble in LINES["dizzy"]
 
 
 def _move(pet, pos):

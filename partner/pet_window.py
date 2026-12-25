@@ -1,5 +1,6 @@
 """桌寵本體：一個沒有邊框、背景透明的視窗。"""
 
+import random
 import time
 from datetime import datetime
 
@@ -8,15 +9,16 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from .effects import Aura, Confetti, paint_badge
+from .effects import Aura, Confetti, Hearts, paint_badge
 from .lines import Talker
 from .looks import SITUATIONS, Look, pick
 from .paths import ASSETS
-from .touch import place_on_cat
+from .touch import Strength, place_on_cat
 
 BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
 BUBBLE = 120  # 上方留給對話泡泡的高度
 FPS = 30
+HOLD = 300  # 右鍵按住多久（毫秒）才算摸頭，比這短就是打開選單
 TEASED = 6  # 半分鐘內被點這麼多下，就會開始抱怨
 
 
@@ -35,6 +37,7 @@ class PetWindow(QWidget):
         self.live = None  # 目前的 Live2DView；None 代表使用內建貓咪
         self.frame = None  # 最近畫好的一格 Live2D 畫面
         self.cat = QSvgRenderer(str(ASSETS / "cat.svg"))
+        self.hand = QSvgRenderer(str(ASSETS / "hand.svg"))
         self.gaze = QPointF(0, 0)  # 視線方向，x 和 y 都在 -1 到 1 之間
         self.ticks = 0
         self.hop = 0
@@ -50,6 +53,14 @@ class PetWindow(QWidget):
         self.bubble = ""
         self.press = None  # 滑鼠按下時的 (滑鼠位置, 視窗位置)
         self.dragging = False
+        self.strength = Strength()  # 拖曳的力道
+        self.drag_level = ""
+        self.petting = False  # 正在長按右鍵摸頭
+        self.hand_x = 0.0
+        self.rubbed = 0.0  # 上一顆愛心之後，小手又移動了多遠
+        self.heart_count = 0
+        self.hearts = Hearts()
+        self.pet_talk = 0.0  # 下一次可以說話的時間
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAcceptDrops(True)
@@ -60,6 +71,7 @@ class PetWindow(QWidget):
 
         self.bubble_timer = QTimer(self, singleShot=True, timeout=lambda: self.say(""))
         self.click_timer = QTimer(self, singleShot=True, interval=260, timeout=self._clicked)
+        self.hold_timer = QTimer(self, singleShot=True, interval=HOLD, timeout=self._start_petting)
         self.frame_timer = QTimer(self, interval=1000 // FPS, timeout=self._next_frame)
         self.frame_timer.start()
 
@@ -141,7 +153,7 @@ class PetWindow(QWidget):
         """遇到某個情況時的反應：依照設定換表情、做動作。"""
         if self.live:
             self.live.show(*self._choices(situation), seconds)
-        elif situation not in ("drag", "thinking"):
+        elif situation != "thinking" and not situation.startswith("drag"):
             self.hop = 20
 
     def show_face(self, face: str, seconds: float = 8) -> None:
@@ -166,6 +178,7 @@ class PetWindow(QWidget):
             self.aura.follow(self)
 
     def hideEvent(self, _event) -> None:
+        self._stop_petting()
         if self.aura:
             self.aura.hide()
 
@@ -212,6 +225,9 @@ class PetWindow(QWidget):
             painter.drawImage(self._body().translated(0, self._hop_height()), self.frame)
         else:
             self._paint_cat(painter)
+        if self.petting:
+            self._paint_hand(painter)
+        self.hearts.paint(painter)
         if self.confetti:
             self.confetti.paint(painter, QRectF(self.rect()))
         self._paint_badges(painter)
@@ -256,7 +272,11 @@ class PetWindow(QWidget):
         limit = QRectF(0, 0, self.width() - 36, BUBBLE - 28)
         needed = QRectF(QFontMetrics(painter.font()).boundingRect(limit.toRect(), int(style), self.bubble))
         width, height = min(needed.width() + 2, limit.width()), min(needed.height(), limit.height())
-        box = QRectF((self.width() - width) / 2 - 12, BUBBLE - height - 18, width + 24, height + 14)
+        top = BUBBLE - height - 18
+        if self.petting:  # 往上讓開，才不會蓋住小手
+            _, head, unit = self._head()
+            top = max(2, min(top, head - unit * 2.4 - height - 14))
+        box = QRectF((self.width() - width) / 2 - 12, top, width + 24, height + 14)
         painter.setPen(QPen(QColor("#2f6f63"), 1.5))
         painter.setBrush(QColor("white"))
         painter.drawRoundedRect(box, 12, 12)
@@ -276,28 +296,55 @@ class PetWindow(QWidget):
     # 透明的地方不必特別處理：Windows 會自動把點擊傳給底下的視窗
     def mousePressEvent(self, event) -> None:
         self.last_touch = time.monotonic()
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and not self.petting:
             self.press = (event.globalPosition().toPoint(), self.pos())
             self.dragging = False
+        elif event.button() == Qt.MouseButton.RightButton and not self.press:
+            self.hand_x = event.position().x()
+            self.hold_timer.start()
 
     def mouseMoveEvent(self, event) -> None:
+        if self.petting:
+            self._rub(event.position().x())
+            return
         if not self.press:
             return
         start, origin = self.press
         moved = event.globalPosition().toPoint() - start
         if self.dragging or moved.manhattanLength() > 5:  # 手抖一點點不算拖曳
             if not self.dragging:
-                self.feel("drag")
-                self.say(self.talker.line("drag"))
+                self.strength = Strength()
+                self.drag_level = ""
             self.dragging = True
+            self._feel_strength(event.globalPosition())
             self.move(origin + moved)
 
+    def _feel_strength(self, mouse: QPointF) -> None:
+        """依照拖曳的力道反應。只在變得更用力時才換，不然會一直改口。"""
+        now = time.monotonic()
+        self.strength.add(mouse.x(), mouse.y(), now)
+        level = self.strength.level(now)
+        order = ["", "drag_soft", "drag", "drag_hard"]
+        if order.index(level) > order.index(self.drag_level):
+            self.drag_level = level
+            self.feel(level)
+            self.say(self.talker.line(level))
+
     def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            if self.petting:
+                self._stop_petting()
+            elif self.hold_timer.isActive():  # 還不到長按的時間就放開
+                self.hold_timer.stop()
+                self.menu_requested.emit(event.globalPosition().toPoint())
+            return
         if event.button() != Qt.MouseButton.LeftButton or not self.press:
             return
         self.press = None
         if self.dragging:
             self._remember()
+            if self.drag_level == "drag_hard":
+                self.say(self.talker.line("dizzy"))
         elif self.confetti:
             self.alarm_clicked.emit()
         elif self.badges and self.badge_area.contains(event.position()):
@@ -332,7 +379,61 @@ class PetWindow(QWidget):
         return self.live.place_at(x, y) if self.live else place_on_cat(x * BODY.width(), y * BODY.height())
 
     def contextMenuEvent(self, event) -> None:
-        self.menu_requested.emit(event.globalPos())
+        # 滑鼠右鍵由上面的 mouseReleaseEvent 處理，這裡只留給鍵盤的選單鍵
+        if event.reason() != event.Reason.Mouse:
+            self.menu_requested.emit(event.globalPos())
+
+    # ---------- 長按右鍵摸頭 ----------
+    def _start_petting(self) -> None:
+        self.petting = True
+        self.rubbed = self.heart_count = 0
+        self.pet_talk = 0.0
+        self.setCursor(Qt.CursorShape.BlankCursor)  # 畫面上已經有小手，就把游標藏起來
+
+    def _stop_petting(self) -> None:
+        self.hold_timer.stop()
+        if not self.petting:
+            return
+        self.petting = False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        if self.heart_count >= 8:  # 摸得夠久，才會捨不得
+            self.say(self.talker.line("petting_end"))
+
+    def _head(self) -> tuple[float, float, float]:
+        """頭的中線、頭頂高度和大小的單位，換算成視窗裡的像素。"""
+        x, top, unit = self.live.head_area() if self.live else (0.5, 0.32, 0.075)
+        body = self._body()
+        return body.left() + x * body.width(), body.top() + top * body.height(), unit * body.height()
+
+    def _rub(self, x: float) -> None:
+        """小手跟著滑鼠左右移動；每摸一小段距離就冒出一顆愛心。"""
+        middle, top, unit = self._head()
+        x = max(middle - unit * 1.8, min(middle + unit * 1.8, x))  # 滑鼠跑遠了，手還是留在頭上
+        self.rubbed += abs(x - self.hand_x)
+        self.hand_x = x
+        self.last_touch = now = time.monotonic()
+        if self.rubbed < unit * 1.5:
+            return
+        self.rubbed = 0
+        self.heart_count += 1
+        side = 1 if self.heart_count % 2 else -1  # 左右輪流冒出來
+        heart_x = middle + side * unit * random.uniform(2.2, 3.4)
+        self.hearts.add(max(14, min(self.width() - 14, heart_x)), top + unit * random.uniform(0.5, 2.5), unit * 0.8)
+        if now > self.pet_talk:
+            self.pet_talk = now + 4.5
+            self.feel("head", 6)
+            self.say(self.talker.line("petting"))
+
+    def _paint_hand(self, painter: QPainter) -> None:
+        middle, top, unit = self._head()
+        x = max(middle - unit * 1.8, min(middle + unit * 1.8, self.hand_x))
+        away = (x - middle) / (unit * 1.8)  # -1 在最左邊，1 在最右邊
+        painter.save()
+        painter.translate(x, top + away * away * unit * 0.6 + self._hop_height())  # 頭是圓的，越旁邊越低
+        painter.rotate(away * 14)
+        width = unit * 3.6
+        self.hand.render(painter, QRectF(-width * 0.42, -width * 0.6, width, width * 100 / 120))
+        painter.restore()
 
     def wheelEvent(self, event) -> None:
         self.set_scale(self.settings.scale + (0.05 if event.angleDelta().y() > 0 else -0.05))

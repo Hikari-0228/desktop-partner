@@ -155,6 +155,13 @@ class Live2DView:
             face = Face(face.x * width, face.eyes * height, face.mouth * height)
         return place_at(x * width, y * height, parts[0] if parts else "", face, height)
 
+    def head_area(self) -> tuple[float, float, float]:
+        """摸頭時小手的位置：（頭的中線, 頭頂高度, 眼睛到嘴巴的距離），都是 0 到 1 的比例。"""
+        if not self.face:
+            return 0.5, 0.08, 0.05
+        unit = self.face.mouth - self.face.eyes
+        return self.face.x, max(0.02, self.face.eyes - unit * 2.1), unit
+
     # ---------- 繪圖 ----------
     def render(self) -> QImage:
         """前進一個影格並回傳畫面。"""

@@ -1,11 +1,11 @@
-"""提醒時的視覺效果：桌寵周圍的光環和彩紙，以及腳邊的倒數標籤。"""
+"""視覺效果：桌寵周圍的光環和彩紙、摸頭的愛心，以及腳邊的倒數標籤。"""
 
 import math
 import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 COLORS = ["#f2b134", "#ed553b", "#3caea3", "#6c8ef5", "#f286b0"]
@@ -106,6 +106,50 @@ class Aura(QWidget):
             painter.drawEllipse(QPointF(0, 0), size, size)
         painter.restore()
         self.confetti.paint(painter, QRectF(self.rect()))
+
+
+class Hearts:
+    """摸頭時冒出來的小愛心：往上飄、左右搖，最後慢慢消失。"""
+
+    SECONDS = 1.6
+    COLORS = ["#ff6b8f", "#ff8fab", "#f94f7b"]
+
+    def __init__(self):
+        self.hearts = []
+
+    def add(self, x: float, y: float, size: float) -> None:
+        self.hearts.append(
+            {
+                "x": x,
+                "y": y,
+                "size": size * random.uniform(0.7, 1.2),
+                "color": random.choice(self.COLORS),
+                "start": time.monotonic(),
+            }
+        )
+
+    def paint(self, painter: QPainter) -> None:
+        now = time.monotonic()
+        self.hearts = [heart for heart in self.hearts if now - heart["start"] < self.SECONDS]
+        for heart in self.hearts:
+            age = (now - heart["start"]) / self.SECONDS  # 0 剛出現，1 消失
+            size = heart["size"] * min(1, age * 6)  # 一開始快速變大，像「啵」一聲冒出來
+            painter.save()
+            painter.translate(heart["x"] + math.sin(age * 7) * size * 0.3, heart["y"] - age * size * 3.5)
+            painter.scale(size, size)
+            painter.setOpacity(min(1, (1 - age) * 2))
+            painter.setPen(QPen(QColor("white"), 0.1))
+            painter.setBrush(QColor(heart["color"]))
+            painter.drawPath(heart_shape())
+            painter.restore()
+
+
+def heart_shape() -> QPainterPath:
+    """寬高大約是 1 的愛心，中心在原點。左右兩半各是一條曲線。"""
+    path = QPainterPath(QPointF(0, 0.45))
+    path.cubicTo(-0.75, -0.05, -0.45, -0.6, 0, -0.25)
+    path.cubicTo(0.45, -0.6, 0.75, -0.05, 0, 0.45)
+    return path
 
 
 def paint_badge(painter: QPainter, box: QRectF, text: str, progress: float | None) -> None:
