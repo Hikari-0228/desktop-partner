@@ -219,10 +219,12 @@ class PetWindow(QWidget):
 
     def hideEvent(self, _event) -> None:
         self._stop_petting()
+        self.frame_timer.stop()  # 看不見就不必畫，省下效能
         if self.aura:
             self.aura.hide()
 
     def showEvent(self, _event) -> None:
+        self.frame_timer.start()
         if self.aura:
             self.aura.show()
             self.raise_()

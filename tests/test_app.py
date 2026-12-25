@@ -162,6 +162,32 @@ def test_giant_pet_returns_to_screen_after_restart(qt, tmp_path):
     app.tray.hide()
 
 
+def test_pet_closes_when_mouse_is_idle(app):
+    app.clock.stop()
+    app.panel.hide()
+    app.tick()
+    assert app.pet.isVisible()
+    app.mouse_moved -= 601
+    app.tick()
+    assert not app.pet.isVisible() and not app.pet.frame_timer.isActive()
+
+    app.store.items.append(Item("喝水", at=datetime.now()))  # 關閉中，提醒還是會出現
+    app.tick()
+    assert app.pet.isVisible() and app.alerter.card.isVisible()
+    app.tick()
+    assert app.pet.isVisible()  # 不會一出現又馬上關閉
+
+    app.mouse_moved -= 601
+    app.tick()
+    assert not app.pet.isVisible() and app.alerter.card.isVisible()  # 卡片留著，回來才看得到
+    app.open_panel()
+    assert app.pet.isVisible() and app.pet.frame_timer.isActive()
+
+    app.toggle_pet()  # 使用者自己隱藏的，打開面板時不會跑出來
+    app.open_panel()
+    assert not app.pet.isVisible()
+
+
 def test_dragging_hard(app):
     pet, spot = app.pet, QPoint(150, 340)
     QTest.mousePress(pet, Qt.MouseButton.LeftButton, pos=spot)

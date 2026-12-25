@@ -43,6 +43,8 @@ python main.py
 - **轉 PDF**：圖片、文字、Markdown 可以直接轉。Word、Excel、PowerPoint 需要電腦上有 Microsoft Office 或 LibreOffice。也可以把多個檔案合併成一份。
 - **AI 聊天（選用）**：在「設定」選 Claude，或任何 OpenAI 相容的服務（OpenAI、Gemini、本機的 Ollama）。沒有設定時，其他功能都能正常使用。
 
+滑鼠 10 分鐘沒有移動時，桌寵會自動關閉來節省效能，程式則留在右下角的系統匣，時間到仍會提醒。點系統匣的圖示就能叫它回來。分鐘數在 `partner/app.py` 的 `IDLE_MINUTES`。
+
 提醒只會在程式執行時跳出；關機期間錯過的，下次開啟會補通知。
 
 ## 資料存在哪裡

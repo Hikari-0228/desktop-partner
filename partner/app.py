@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QLibraryInfo, QLocale, QLockFile, QObject, Qt, QTimer, QTranslator
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import models, schedule, worker
@@ -20,6 +20,8 @@ from .store import Store
 from .style import stylesheet
 from .tabs.common import text_label
 
+IDLE_MINUTES = 10  # 滑鼠這麼久沒動，就自動關閉桌寵
+
 
 class PartnerApp(QObject):
     def __init__(self, store: Store):
@@ -29,6 +31,9 @@ class PartnerApp(QObject):
         self.panel = Panel(self)
         self.panel.refresh()
         self.message = None
+        self.mouse = QCursor.pos()  # 上一次看到的滑鼠位置
+        self.mouse_moved = time.monotonic()  # 滑鼠最後一次移動的時間
+        self.resting = False  # 桌寵是不是因為閒置而自動關閉的
 
         # 把桌寵發出的訊號接到對應的動作
         self.pet.open_requested.connect(self.open_panel)
@@ -107,6 +112,22 @@ class PartnerApp(QObject):
         self.pet.set_badges(badges if store.settings.show_badges else [])
         self.tray.setToolTip("\n".join([store.settings.name, *(text for text, _ in badges)]))
         self.pet.set_base(self._situation(now))
+        self._check_idle()
+
+    def _check_idle(self) -> None:
+        """滑鼠太久沒動就關閉桌寵。程式本身還在系統匣，所以提醒不會漏掉。"""
+        mouse = QCursor.pos()  # 整個螢幕的滑鼠位置，不限於桌寵上
+        if mouse != self.mouse:
+            self.mouse = mouse
+            self.mouse_moved = time.monotonic()
+        elif self.pet.isVisible() and time.monotonic() - self.mouse_moved > IDLE_MINUTES * 60:
+            self.pet.hide()
+            self.resting = True
+
+    def show_pet(self) -> None:
+        self.mouse_moved = time.monotonic()  # 重新計時，才不會一出現又馬上關閉
+        self.resting = False
+        self.pet.show()
 
     def _situation(self, now: datetime) -> str:
         """判斷現在屬於哪一種持續的情況，越前面越優先。"""
@@ -132,7 +153,7 @@ class PartnerApp(QObject):
         if not due:
             return
         self.data_changed()
-        self.pet.show()
+        self.show_pet()
         self.pet.feel(due[0][0], 12)  # 第一個值是種類：timer、todo 或 event，和情況的代號一樣
         self.pet.set_alarm(True)
         self.pet.say("\n".join(f"{title}：{body}" for _, title, body in due), 0)
@@ -141,6 +162,8 @@ class PartnerApp(QObject):
     # ---------- 視窗 ----------
     def open_panel(self, tab: str = "") -> None:
         self.pet.last_touch = time.monotonic()
+        if self.resting:  # 自動關閉的就叫回來；使用者自己隱藏的則不打擾
+            self.show_pet()
         if tab:
             self.panel.open_tab(tab)
         if not self.panel.isVisible():
@@ -183,7 +206,10 @@ class PartnerApp(QObject):
         self.data_changed()
 
     def toggle_pet(self) -> None:
-        self.pet.setVisible(not self.pet.isVisible())
+        if self.pet.isVisible():
+            self.pet.hide()
+        else:
+            self.show_pet()
 
     # ---------- 選單 ----------
     def build_menu(self, menu: QMenu | None = None) -> QMenu:
