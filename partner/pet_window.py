@@ -1,7 +1,7 @@
 """桌寵本體：一個沒有邊框、背景透明的視窗。"""
 
-import random
 import time
+from datetime import datetime
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
@@ -9,13 +9,15 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
 from .effects import Aura, Confetti, paint_badge
+from .lines import Talker
 from .looks import SITUATIONS, Look, pick
 from .paths import ASSETS
+from .touch import place_on_cat
 
 BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
 BUBBLE = 120  # 上方留給對話泡泡的高度
 FPS = 30
-GREETINGS = ["嗨！需要幫忙嗎？", "點兩下可以打開工具喔", "記得喝水！", "今天也一起加油吧"]
+TEASED = 6  # 半分鐘內被點這麼多下，就會開始抱怨
 
 
 class PetWindow(QWidget):
@@ -36,6 +38,9 @@ class PetWindow(QWidget):
         self.gaze = QPointF(0, 0)  # 視線方向，x 和 y 都在 -1 到 1 之間
         self.ticks = 0
         self.hop = 0
+        self.talker = Talker()
+        self.place = "click"  # 最近一次被點到的部位
+        self.clicks = []  # 最近幾次被點的時間
         self.look = Look()
         self.base = "idle"  # 目前持續中的情況，見 looks.py 的 SITUATIONS
         self.badges = []  # (文字, 進度)
@@ -283,6 +288,7 @@ class PetWindow(QWidget):
         if self.dragging or moved.manhattanLength() > 5:  # 手抖一點點不算拖曳
             if not self.dragging:
                 self.feel("drag")
+                self.say(self.talker.line("drag"))
             self.dragging = True
             self.move(origin + moved)
 
@@ -297,6 +303,7 @@ class PetWindow(QWidget):
         elif self.badges and self.badge_area.contains(event.position()):
             self.badge_clicked.emit()
         else:
+            self.place = self._place_at(event.position())
             self.click_timer.start()  # 先等一下，確認不是雙擊
 
     def mouseDoubleClickEvent(self, event) -> None:
@@ -305,8 +312,24 @@ class PetWindow(QWidget):
             self.open_requested.emit()
 
     def _clicked(self) -> None:
-        self.feel("click")
-        self.say(random.choice(GREETINGS))
+        now = time.monotonic()
+        self.clicks = [t for t in self.clicks if now - t < 30] + [now]
+        if len(self.clicks) >= TEASED:
+            self.clicks = []
+            self.feel("teased")
+            self.say(self.talker.line("teased"))
+        else:
+            self.feel(self.place)
+            self.say(self.talker.touched(self.place, self.base, datetime.now()))
+
+    def _place_at(self, position: QPointF) -> str:
+        """點到頭、臉、手、身體還是腳；點在特效或泡泡上則是 click。"""
+        body = self._body()
+        x = (position.x() - body.left()) / body.width()
+        y = (position.y() - body.top() - self._hop_height()) / body.height()
+        if not 0 <= x < 1 or not 0 <= y < 1:
+            return "click"
+        return self.live.place_at(x, y) if self.live else place_on_cat(x * BODY.width(), y * BODY.height())
 
     def contextMenuEvent(self, event) -> None:
         self.menu_requested.emit(event.globalPos())

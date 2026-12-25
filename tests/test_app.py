@@ -101,6 +101,20 @@ def test_drag_click_and_double_click(app):
     assert app.panel.isVisible()
 
 
+def test_clicking_different_places(app):
+    app.panel.hide()
+    pet, felt = app.pet, []
+    pet.feel = lambda situation, *_: felt.append(situation)
+    for y in (100, 250, 340, 395):
+        QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=pet._body().topLeft().toPoint() + QPoint(150, y))
+        wait_until(lambda: not pet.click_timer.isActive())
+        assert pet.bubble
+    assert felt == ["head", "face", "body", "hand"]
+    for _ in range(2):
+        pet._clicked()
+    assert felt[-1] == "teased"
+
+
 def _move(pet, pos):
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QMouseEvent
@@ -163,6 +177,7 @@ def test_real_model(app):
     if app.pet.live.faces:
         tab._set_face("click", app.pet.live.faces[0])
         assert Store(app.store.folder).look.faces["click"] == app.pet.live.faces[0]
+    assert app.pet.live.face and app.pet.live.place_at(app.pet.live.face.x, app.pet.live.face.mouth) == "face"
     dialog = SwitchDialog(tab, app.pet.live, look.outfit, models.part_names(app.character))
     part = app.pet.live.parts()[0]
     dialog.draft.hidden.append(part)

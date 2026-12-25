@@ -11,13 +11,14 @@ import random
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QBitmap, QImage, QOffscreenSurface, QOpenGLContext, QRegion, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 
 from .looks import Outfit
 from .models import prepare
 from .paths import data_folder
+from .touch import Face, place_at
 
 with contextlib.redirect_stdout(io.StringIO()):  # 套件載入時會印出橫幅，把它藏起來
     import live2d
@@ -66,6 +67,7 @@ class Live2DView:
         self.base_move = ""  # 持續中的情況指定的動作；空字串代表輪流播放待機動作
         self.move_ends = 0.0  # 會無限循環的動作，要在這個時間點停下來
         self.fit()
+        self.face = self._find_face()
 
     def resize(self, size: QSize) -> None:
         self.context.makeCurrent(self.surface)
@@ -94,15 +96,78 @@ class Live2DView:
         self.model.SetScale(scale)
         self.model.SetOffset(-center * scale, -1 - bottom * scale)
 
+    # ---------- 被點到哪裡 ----------
+    def _find_face(self) -> Face | None:
+        """找出眼睛和嘴巴的位置（用 0 到 1 的比例表示）。
+
+        模型檔不會寫臉在哪裡，但幾乎都有「睜眼」和「張嘴」這兩種標準參數。
+        所以動一下參數，比較前後兩張圖，畫面有改變的地方就是眼睛或嘴巴。
+        """
+        self.model.StopAllMotions()
+        self.model.SetAutoBlink(False)
+        self.model.SetAutoBreath(False)
+        eyes = self._changed_by({"ParamEyeLOpen": 0, "ParamEyeROpen": 0})
+        mouth = self._changed_by({"ParamMouthOpenY": 1})
+        self.model.SetAutoBlink(True)
+        self.model.SetAutoBreath(True)
+        if not eyes:
+            return None
+        x, eyes_y, eyes_width = eyes
+        if mouth and mouth[1] > eyes_y:
+            return Face(x, eyes_y, mouth[1])
+        # 有些模型的嘴巴用別的參數，就從兩眼的寬度估計嘴巴大約在哪裡
+        shape = self.canvas.width() / self.canvas.height()
+        return Face(x, eyes_y, eyes_y + eyes_width * 0.45 * shape)
+
+    def _changed_by(self, params: dict[str, float]) -> tuple[float, float, float] | None:
+        """改變參數後，畫面變化處的（中心 x, 中心 y, 寬度）。"""
+        known = set(self.model.GetParamIds())
+        before = self._small_picture()
+        for name, value in params.items():
+            if name in known:
+                self.model.SetSaveParamById(name, value)
+        after = self._small_picture()
+        self.model.ResetAllParameters()
+
+        width, height = before.width(), before.height()
+        old, new = bytes(before.constBits()), bytes(after.constBits())
+        # 每個像素佔 4 個位元組（藍綠紅和透明度），只看變化明顯的
+        spots = [i // 4 for i in range(0, len(old), 4) if sum(abs(old[i + c] - new[i + c]) for c in range(3)) > 60]
+        if len(spots) < 5:
+            return None
+        xs = [spot % width for spot in spots]
+        ys = sorted(spot // width for spot in spots)
+        middle = ys[len(ys) // 2]  # 用中位數，才不會被零星的雜點影響
+        return (min(xs) + max(xs)) / 2 / width, middle / height, (max(xs) - min(xs)) / width
+
+    def _small_picture(self) -> QImage:
+        image = self._draw()
+        return image.scaledToWidth(200, Qt.TransformationMode.SmoothTransformation).convertToFormat(
+            QImage.Format.Format_ARGB32
+        )
+
+    def place_at(self, x: float, y: float) -> str:
+        """點到的部位；x 和 y 是 0 到 1 的比例。"""
+        width, height = self.canvas.width(), self.canvas.height()
+        parts = self.model.HitPart(x * width, y * height, True)
+        face = self.face
+        if face:
+            face = Face(face.x * width, face.eyes * height, face.mouth * height)
+        return place_at(x * width, y * height, parts[0] if parts else "", face, height)
+
+    # ---------- 繪圖 ----------
     def render(self) -> QImage:
         """前進一個影格並回傳畫面。"""
+        expired = self.move_ends and time.monotonic() > self.move_ends
+        if expired or self.model.IsMotionFinished():
+            self._play_base(FORCE if expired else IDLE)
+        return self._draw()
+
+    def _draw(self) -> QImage:
         self.context.makeCurrent(self.surface)
         self.canvas.bind()
         self.context.functions().glViewport(0, 0, self.canvas.width(), self.canvas.height())
         live2d.clearBuffer(0, 0, 0, 0)
-        expired = self.move_ends and time.monotonic() > self.move_ends
-        if expired or self.model.IsMotionFinished():
-            self._play_base(FORCE if expired else IDLE)
         self.model.Update()
         self.model.Draw()
         self.canvas.release()
