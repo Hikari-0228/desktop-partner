@@ -5,8 +5,10 @@ import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
+
+from .affection import TOP, Affection
 
 COLORS = ["#f2b134", "#ed553b", "#3caea3", "#6c8ef5", "#f286b0"]
 
@@ -150,6 +152,73 @@ def heart_shape() -> QPainterPath:
     path.cubicTo(-0.75, -0.05, -0.45, -0.6, 0, -0.25)
     path.cubicTo(0.45, -0.6, 0.75, -0.05, 0, 0.45)
     return path
+
+
+PINK = "#dd6079"
+
+
+def affection_brush(box: QRectF, level: int, upright: bool) -> QLinearGradient | QColor:
+    """好感度條的顏色；靈魂夥伴是專屬的金色到粉紅色漸層。"""
+    if level < TOP:
+        return QColor(PINK)
+    gradient = QLinearGradient(box.bottomLeft(), box.topLeft() if upright else box.bottomRight())
+    for position, color in ((0, "#f7b84b"), (0.5, "#f2789a"), (1, "#b57bee")):
+        gradient.setColorAt(position, QColor(color))
+    return gradient
+
+
+def paint_heart(painter: QPainter, center: QPointF, size: float, color: str = PINK) -> None:
+    painter.save()
+    painter.translate(center)
+    painter.scale(size, size)
+    painter.setPen(QPen(QColor("white"), 0.12))
+    painter.setBrush(QColor(color))
+    painter.drawPath(heart_shape())
+    painter.restore()
+
+
+def paint_affection(painter: QPainter, box: QRectF, affection: Affection) -> None:
+    """桌寵旁邊直的好感度條：上面是愛心，下面是等級。"""
+    painter.save()
+    middle = box.center().x()
+    paint_heart(painter, QPointF(middle, box.top() + 9), 19)
+    track = QRectF(middle - 6, box.top() + 22, 12, box.height() - 46)
+    painter.setPen(QPen(QColor("#2f6f63"), 1.5))
+    painter.setBrush(QColor("white"))
+    painter.drawRoundedRect(track, 6, 6)
+
+    inside = track.adjusted(1.5, 1.5, -1.5, -1.5)
+    shape = QPainterPath()
+    shape.addRoundedRect(inside, 4.5, 4.5)
+    painter.setClipPath(shape)  # 剪成圓角，分數很少時才不會凸出來
+    height = inside.height() * affection.progress
+    painter.fillRect(
+        QRectF(inside.left(), inside.bottom() - height, inside.width(), height),
+        affection_brush(inside, affection.level, upright=True),
+    )
+    painter.setClipping(False)
+
+    label = QRectF(box.left(), box.bottom() - 20, box.width(), 20)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#1d2b28"))  # 有底色，桌布是什麼顏色都看得清楚
+    painter.drawRoundedRect(label, 10, 10)
+    painter.setPen(QColor("white"))
+    painter.setFont(QFont("Microsoft JhengHei UI", 8, QFont.Weight.Bold))
+    painter.drawText(label, Qt.AlignmentFlag.AlignCenter, f"等級 {affection.level}")
+    painter.restore()
+
+
+def paint_marker(painter: QPainter, box: QRectF, text: str) -> None:
+    """「有話想說」的標記，會輕輕上下浮動。"""
+    painter.save()
+    painter.translate(0, math.sin(time.monotonic() * 3) * 3)
+    painter.setPen(QPen(QColor("white"), 2))
+    painter.setBrush(QColor("#c94a66"))
+    painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 15, 15)
+    painter.setPen(QColor("white"))
+    painter.setFont(QFont("Microsoft JhengHei UI", 10, QFont.Weight.Bold))
+    painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+    painter.restore()
 
 
 def paint_badge(painter: QPainter, box: QRectF, text: str, progress: float | None) -> None:

@@ -73,15 +73,18 @@ def split_mood(text: str) -> tuple[str, str]:
     return (mood.strip(), rest.lstrip()) if closed else ("", "")
 
 
-def stream_reply(settings: Settings, chat: list[dict], faces: list[str] = ()) -> Iterator[str]:
-    """一段一段產生 AI 的回覆。
+def stream_reply(settings: Settings, chat: list[dict], faces: list[str] = (), tone: str = "") -> Iterator[str]:
+    """一段一段產生 AI 的回覆。tone 是目前好感度的語氣說明。
 
     用 yield 的函式叫做「產生器」：每收到一小段文字就先交出去，
     畫面就能像打字一樣慢慢出現，不必等整段寫完。
     """
     model = settings.ai_models[settings.ai_provider]
     key = get_key(settings.ai_provider)
-    persona = settings.ai_persona + ask_for_mood(list(faces))
+    persona = settings.ai_persona
+    if tone:
+        persona += f"\n\n你和使用者目前的關係：{tone}"
+    persona += ask_for_mood(list(faces))
     if settings.ai_provider == "claude":
         yield from _claude(key, model, persona, recent(chat))
     else:

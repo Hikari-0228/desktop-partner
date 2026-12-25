@@ -30,14 +30,23 @@ class Item:
     done: bool = False
     notified: bool = False  # 已經提醒過了嗎？避免同一件事一直跳通知
     first: datetime | None = None  # 重複的待辦第一次的時間，用來推算之後每一次
+    rewarded: datetime | None = None  # 上次因為完成而加好感度的時間
     id: str = field(default_factory=new_id)
 
-    def toggle(self, now: datetime) -> None:
-        """勾選或取消勾選。重複的待辦完成後，會直接排到下一次。"""
+    def reward(self, now: datetime) -> bool:
+        """剛完成時，這次該不該加好感度？取消再勾選不會重複加；重複的待辦則是一天最多一次。"""
+        if self.rewarded and (self.repeat == "none" or self.rewarded.date() == now.date()):
+            return False
+        self.rewarded = now
+        return True
+
+    def toggle(self, now: datetime) -> bool:
+        """勾選或取消勾選，回傳是不是剛完成。重複的待辦完成後，會直接排到下一次。"""
         if self.repeat != "none" and self.at and not self.done:
             self.advance(max(now, self.at))
-        else:
-            self.done = not self.done
+            return True
+        self.done = not self.done
+        return self.done
 
     def advance(self, after: datetime) -> None:
         """排到 after 之後的下一次。"""
@@ -60,6 +69,7 @@ class Timer:
     ends_at: datetime | None
     left: timedelta | None = None
     total: timedelta | None = None  # 總長度，用來畫進度條
+    snoozed: bool = False  # 是「5 分鐘後再提醒」，不是使用者自己開始的計時
     id: str = field(default_factory=new_id)
 
     @classmethod
@@ -128,6 +138,11 @@ def collect_due(items: list[Item], timers: list[Timer], now: datetime) -> list[t
         due.append((item.kind, title, item.title))
         item.notified = True
     return due
+
+
+def count_finished(timers: list[Timer], now: datetime) -> int:
+    """有幾個計時剛跑完；要在 collect_due 把它們移除之前呼叫。"""
+    return sum(not t.paused and t.ends_at <= now and not t.snoozed for t in timers)
 
 
 def clock_text(left: timedelta) -> str:

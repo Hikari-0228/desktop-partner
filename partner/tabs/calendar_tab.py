@@ -51,4 +51,4 @@ class CalendarTab(QWidget):
                 self.calendar.setDateTextFormat(QDate(item.at.year, item.at.month, item.at.day), mark)
         day = self.calendar.selectedDate().toPython()
         today = sorted((i for i in dated if i.at.date() == day), key=sort_key)
-        self.list.show_rows([item_row(i, self.app.store, self.app.data_changed) for i in today])
+        self.list.show_rows([item_row(i, self.app) for i in today])

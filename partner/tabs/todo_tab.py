@@ -5,6 +5,7 @@ from datetime import datetime
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDateTimeEdit, QLineEdit, QVBoxLayout, QWidget
 
+from ..affection import TODO
 from ..schedule import REPEATS, Item
 from .common import ListArea, button, list_row, row, text_label
 
@@ -14,16 +15,18 @@ def sort_key(item: Item):
     return item.done, item.at or datetime.max
 
 
-def item_row(item: Item, store, changed) -> QWidget:
+def item_row(item: Item, app) -> QWidget:
     """一筆待辦或行程的畫面，日曆分頁也會用到。"""
 
     def toggle():
-        item.toggle(datetime.now())
-        changed()
+        now = datetime.now()
+        if item.toggle(now) and item.reward(now):
+            app.earn(TODO)
+        app.data_changed()
 
     def delete():
-        store.items.remove(item)
-        changed()
+        app.store.items.remove(item)
+        app.data_changed()
 
     text = item.title
     if item.at:
@@ -87,4 +90,4 @@ class TodoTab(QWidget):
 
     def refresh(self) -> None:
         todos = sorted((i for i in self.app.store.items if i.kind == "todo"), key=sort_key)
-        self.list.show_rows([item_row(i, self.app.store, self.app.data_changed) for i in todos])
+        self.list.show_rows([item_row(i, self.app) for i in todos])

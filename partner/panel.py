@@ -6,6 +6,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
+from .tabs.affection_tab import AffectionTab
 from .tabs.calendar_tab import CalendarTab
 from .tabs.chat_tab import ChatTab
 from .tabs.look_tab import LookTab
@@ -21,6 +22,7 @@ TABS = {
     "timer": ("計時", TimerTab),
     "pdf": ("PDF", PdfTab),
     "chat": ("聊天", ChatTab),
+    "affection": ("好感度", AffectionTab),
     "look": ("角色", LookTab),
     "settings": ("設定", SettingsTab),
 }
@@ -42,6 +44,10 @@ class Panel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.book)
+
+    @property
+    def affection(self) -> AffectionTab:
+        return self.pages["affection"]
 
     @property
     def chat(self) -> ChatTab:

@@ -4,13 +4,13 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QGridLayout, QInputDialog, QMenu, QMessageBox, QPushButton,
+    QComboBox, QFileDialog, QFrame, QGridLayout, QInputDialog, QMenu, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .. import models
 from ..looks import KEEP, RANDOM, SITUATIONS, Outfit, short_names
-from .common import button, row, text_label
+from .common import button, confirm, row, text_label
 from .switch_dialog import SwitchDialog
 
 
@@ -97,15 +97,16 @@ class LookTab(QScrollArea):
         character = self.app.character
         if not character:
             return self.app.toast("內建貓咪不能移除")
-        if self._confirm(f"要移除「{character.name}」和它的所有衣服嗎？你原本的檔案不會受影響。"):
+        if self._confirm(f"要移除「{character.name}」和它的所有衣服、好感度嗎？你原本的檔案不會受影響。"):
             self.choose_model("")
             self.app.store.looks.pop(character.name, None)
+            self.app.store.affections.pop(character.name, None)
             shutil.rmtree(character, ignore_errors=True)
             shutil.rmtree(models.outfits_folder(character), ignore_errors=True)
             self.app.data_changed()
 
     def _confirm(self, text: str) -> bool:
-        return QMessageBox.question(self, "確認移除", text) == QMessageBox.StandardButton.Yes
+        return confirm(self, text, "移除")
 
     # ---------- 衣裝 ----------
     def _add_menu(self) -> QMenu:

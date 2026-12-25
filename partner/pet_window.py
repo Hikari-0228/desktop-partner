@@ -9,7 +9,8 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication,
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from .effects import Aura, Confetti, Hearts, paint_badge
+from .affection import Affection, Bond, Reaction
+from .effects import Aura, Confetti, Hearts, paint_affection, paint_badge, paint_marker
 from .lines import Talker
 from .looks import SITUATIONS, Look, pick
 from .paths import ASSETS
@@ -21,6 +22,7 @@ FPS = 30
 HOLD = 300  # 右鍵按住多久（毫秒）才算摸頭，比這短就是打開選單
 MIN_SCALE, MAX_SCALE = 0.2, 4.0  # 桌寵最小和最大的倍率
 SCALE_STEP = 1.2  # 大小每變化 20%，就說一句話
+SIDE = 46  # 左右各留多寬給好感度條；兩邊都留，角色才會在正中間
 MIN_WIDTH = 240  # 桌寵縮得再小，視窗也要放得下對話泡泡
 SHARPEST = 1100  # Live2D 最多畫到這麼寬（像素），再大就用放大的，才不會太耗效能
 TEASED = 6  # 半分鐘內被點這麼多下，就會開始抱怨
@@ -33,6 +35,9 @@ class PetWindow(QWidget):
     files_dropped = Signal(list)
     changed = Signal()  # 位置或大小改變，需要存檔
     badge_clicked = Signal()
+    bar_clicked = Signal()  # 好感度條
+    marker_clicked = Signal()  # 「有話想說」的標記
+    bonded = Signal()  # 互動之後，好感度可能有變化
     alarm_clicked = Signal()  # 提醒中被點了一下，代表使用者看到了
 
     def __init__(self, settings):
@@ -46,6 +51,9 @@ class PetWindow(QWidget):
         self.ticks = 0
         self.hop = 0
         self.talker = Talker()
+        self.bond = Bond(Affection())  # app.py 會換成目前角色的
+        self.has_words = False  # 有話想說（可以告白了）
+        self.bar_area = self.marker_area = QRectF()
         self.place = "click"  # 最近一次被點到的部位
         self.clicks = []  # 最近幾次被點的時間
         self.look = Look()
@@ -59,8 +67,10 @@ class PetWindow(QWidget):
         self.dragging = False
         self.strength = Strength()  # 拖曳的力道
         self.drag_level = ""
+        self.drag_reaction = Reaction()  # 被用力甩的反應
         self.petting = False  # 正在長按右鍵摸頭
         self.hand_x = 0.0
+        self.pet_reaction = Reaction()  # 這次被摸的反應
         self.rubbed = 0.0  # 上一顆愛心之後，小手又移動了多遠
         self.heart_count = 0
         self.hearts = Hearts()
@@ -97,9 +107,15 @@ class PetWindow(QWidget):
         body = self._body()
         # 桌寵很小時，下方多留一點位置，倒數標籤才不會把它整個蓋住
         below = 70 if self.settings.scale < 0.6 else 0
-        self.resize(max(MIN_WIDTH, round(body.width())), round(body.bottom()) + below)
+        self.resize(round(self._width()), round(body.bottom()) + below)
         if self.live:
             self.live.resize(self._pixels())
+
+    def refresh_layout(self) -> None:
+        """顯示或隱藏好感度條之後，視窗寬度會變；重新排版但讓角色留在原地。"""
+        before = self.width()
+        self.apply_size()
+        self.move(self.x() + (before - self.width()) // 2, self.y())  # 角色都在正中間，所以左右各移一半
 
     def _pixels(self) -> QSize:
         """螢幕縮放 150% 時，要用 1.5 倍的像素畫才不會模糊。"""
@@ -193,7 +209,7 @@ class PetWindow(QWidget):
         """遇到某個情況時的反應：依照設定換表情、做動作。"""
         if self.live:
             self.live.show(*self._choices(situation), seconds)
-        elif situation != "thinking" and not situation.startswith("drag"):
+        elif situation not in ("thinking", "refuse") and not situation.startswith("drag"):
             self.hop = 20
 
     def show_face(self, face: str, seconds: float = 8) -> None:
@@ -233,10 +249,14 @@ class PetWindow(QWidget):
         self.badges = badges
 
     # ---------- 動畫 ----------
+    def _width(self) -> float:
+        sides = SIDE * 2 if self.settings.show_affection else 0
+        return max(MIN_WIDTH, BODY.width() * self.settings.scale + sides)
+
     def _body(self) -> QRectF:
         """角色在視窗裡的範圍：水平置中，上面是對話泡泡的位置。"""
         size = BODY * self.settings.scale
-        return QRectF((max(MIN_WIDTH, size.width()) - size.width()) / 2, BUBBLE, size.width(), size.height())
+        return QRectF((self._width() - size.width()) / 2, BUBBLE, size.width(), size.height())
 
     def _next_frame(self) -> None:
         if not self.isVisible():
@@ -268,7 +288,8 @@ class PetWindow(QWidget):
         if self.live and self.frame:
             painter.drawImage(self._body().translated(0, self._hop_height()), self.frame)
         else:
-            self._paint_cat(painter)
+            self.paint_cat(painter, self._body(), self.gaze)
+        self._paint_affection(painter)
         if self.petting:
             self._paint_hand(painter)
         self.hearts.paint(painter)
@@ -295,14 +316,32 @@ class PetWindow(QWidget):
             paint_badge(painter, QRectF((self.width() - width) / 2, top, width, height), text, progress)
             top += height + 4
 
-    def _paint_cat(self, painter: QPainter) -> None:
+    def _paint_affection(self, painter: QPainter) -> None:
+        """角色右邊的好感度條，以及告白前的「有話想說」。"""
+        body, area = self._body(), self.screen().availableGeometry()
+        self.bar_area = self.marker_area = QRectF()
+        if self.settings.show_affection:
+            height = max(64, min(210, body.height() * 0.5))
+            # 桌寵放得很大時，旁邊可能已經超出螢幕，所以往回移到看得見的地方
+            x = min(body.right(), area.right() - self.x() - SIDE)
+            top = min(body.bottom() - height - 8, area.bottom() - self.y() - height - 8)
+            self.bar_area = QRectF(x, top, SIDE, height)
+            paint_affection(painter, self.bar_area, self.bond.affection)
+        if self.has_words:
+            _, head, unit = self._head()
+            right = min(self.width(), area.right() - self.x()) - 4
+            top = max(head + unit * 0.5, area.top() - self.y() + BUBBLE)
+            self.marker_area = QRectF(right - 92, top, 92, 32)
+            paint_marker(painter, self.marker_area, "有話想說")
+
+    def paint_cat(self, painter: QPainter, body: QRectF, gaze: QPointF) -> None:
+        """畫內建貓咪；播放劇情時，好感度分頁也會用到。"""
         painter.save()
-        body = self._body()
         painter.translate(body.topLeft())
         painter.scale(body.width() / BODY.width(), body.height() / BODY.height())
         painter.translate(0, self._hop_height())
         self._paint_part(painter, "body")
-        painter.translate(self.gaze.x() * 9, self.gaze.y() * 7)  # 頭往滑鼠的方向偏
+        painter.translate(gaze.x() * 9, gaze.y() * 7)  # 頭往滑鼠的方向偏
         self._paint_part(painter, "head")
         self._paint_part(painter, "blink" if self.ticks % (FPS * 5) < 4 else "eyes")
         painter.restore()
@@ -373,8 +412,14 @@ class PetWindow(QWidget):
         order = ["", "drag_soft", "drag", "drag_hard"]
         if order.index(level) > order.index(self.drag_level):
             self.drag_level = level
-            self.feel(level)
-            self.say(self.talker.line(level))
+            if level == "drag_hard":
+                self.drag_reaction = self.bond.shaken(now)
+                self.feel(self.drag_reaction.feel)
+                self.say(self.talker.line(self.drag_reaction.line))
+                self.bonded.emit()
+            else:
+                self.feel(level)
+                self.say(self.talker.line(level))
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.RightButton:
@@ -391,9 +436,15 @@ class PetWindow(QWidget):
             self.lowered = 0  # 使用者自己選了新位置
             self._remember()
             if self.drag_level == "drag_hard":
-                self.say(self.talker.line("dizzy"))
+                self.bond.put_down(time.monotonic())
+                if self.drag_reaction.line == "drag_hard":  # 玩得開心的時候不會頭暈
+                    self.say(self.talker.line("dizzy"))
         elif self.confetti:
             self.alarm_clicked.emit()
+        elif self.marker_area.contains(event.position()):
+            self.marker_clicked.emit()
+        elif self.bar_area.contains(event.position()):
+            self.bar_clicked.emit()
         elif self.badges and self.badge_area.contains(event.position()):
             self.badge_clicked.emit()
         else:
@@ -408,9 +459,20 @@ class PetWindow(QWidget):
     def _clicked(self) -> None:
         now = time.monotonic()
         self.clicks = [t for t in self.clicks if now - t < 30] + [now]
-        if len(self.clicks) >= TEASED:
+        teased = len(self.clicks) >= TEASED
+        if teased:
             self.clicks = []
-            self.feel("teased")
+        reaction = Reaction()
+        if self.place in ("head", "hand"):
+            reaction = self.bond.touched(self.place, now)
+            self.bonded.emit()
+
+        if reaction.line:
+            self.feel(reaction.feel)
+            self.say(self.talker.line(reaction.line))
+        elif teased:
+            # 很喜歡你的時候，一直點她只會害羞，不會生氣
+            self.feel("ask" if self.bond.level >= 4 else "teased")
             self.say(self.talker.line("teased"))
         else:
             self.feel(self.place)
@@ -443,7 +505,7 @@ class PetWindow(QWidget):
             return
         self.petting = False
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        if self.heart_count >= 8:  # 摸得夠久，才會捨不得
+        if self.heart_count >= 8 and self.pet_reaction.liked:  # 摸得夠久，才會捨不得
             self.say(self.talker.line("petting_end"))
 
     def _head(self) -> tuple[float, float, float]:
@@ -463,13 +525,21 @@ class PetWindow(QWidget):
             return
         self.rubbed = 0
         self.heart_count += 1
+        if self.heart_count == 1:  # 按住不放的整段時間算摸一次
+            self.pet_reaction = self.bond.touched("head", now)
+            self.clicks.append(now)
+            self.bonded.emit()
+        if now > self.pet_talk:
+            self.pet_talk = now + 4.5
+            self.feel(self.pet_reaction.feel or "head", 6)
+            # 特別的感謝只說一次，之後照平常的說
+            special = self.pet_reaction.line if not self.pet_reaction.liked or self.heart_count == 1 else ""
+            self.say(self.talker.line(special or "petting"))
+        if not self.pet_reaction.liked:
+            return  # 不喜歡被摸，就不會冒愛心
         side = 1 if self.heart_count % 2 else -1  # 左右輪流冒出來
         heart_x = middle + side * unit * random.uniform(2.2, 3.4)
         self.hearts.add(max(14, min(self.width() - 14, heart_x)), top + unit * random.uniform(0.5, 2.5), unit * 0.8)
-        if now > self.pet_talk:
-            self.pet_talk = now + 4.5
-            self.feel("head", 6)
-            self.say(self.talker.line("petting"))
 
     def _paint_hand(self, painter: QPainter) -> None:
         middle, top, unit = self._head()

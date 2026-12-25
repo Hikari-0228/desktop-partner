@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 from .. import ai
+from ..affection import LEVELS
 from ..looks import short_names
 from ..worker import Worker
 from .common import ListArea, button, row, text_label
@@ -83,10 +84,11 @@ class ChatTab(QWidget):
         faces = self.app.pet.live.faces if self.app.pet.live else []
         self.moods = {short: name for name, short in short_names(faces).items()}
         moods = list(self.moods)
+        tone = LEVELS[store.affection.level].tone
 
         def job(worker):
             parts = []
-            for part in ai.stream_reply(store.settings, history, moods):
+            for part in ai.stream_reply(store.settings, history, moods, tone):
                 if worker.isInterruptionRequested():
                     break
                 parts.append(part)

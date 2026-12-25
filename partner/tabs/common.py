@@ -1,7 +1,7 @@
 """各分頁共用的小元件。"""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 
 def button(text: str, on_click, plain: bool = False) -> QPushButton:
@@ -26,6 +26,23 @@ def text_label(text: str, name: str = "") -> QLabel:
     label.setWordWrap(True)
     label.setObjectName(name)
     return label
+
+
+def confirm(parent: QWidget, text: str, yes: str) -> bool:
+    """做無法復原的事之前先問一次。不用 Qt 內建的 QMessageBox，因為它在 Windows 會發出提示聲。"""
+    # 掛在整個視窗底下，而不是某個可捲動的分頁，按鈕才不會套到捲動區的底色
+    dialog = QDialog(parent.window(), windowTitle="確認")
+    dialog.setMinimumWidth(320)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(18, 18, 18, 14)
+    layout.setSpacing(16)
+    layout.addWidget(text_label(text))
+    cancel = button("取消", dialog.reject, plain=True)
+    agree = button(yes, dialog.accept)
+    agree.setAutoDefault(False)  # 不小心按到 Enter 時不會執行
+    layout.addLayout(row(agree, cancel))
+    cancel.setFocus()
+    return dialog.exec() == QDialog.DialogCode.Accepted
 
 
 class ListArea(QScrollArea):

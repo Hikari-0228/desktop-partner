@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .affection import Affection
 from .looks import Look, Outfit
 from .schedule import Item, Timer
 
@@ -18,6 +19,8 @@ class Settings:
     scale: float = 1.0
     on_top: bool = True
     show_badges: bool = True  # 在桌寵腳邊顯示倒數
+    show_affection: bool = True  # 在桌寵旁邊顯示好感度條
+    nickname: str = "親愛的"  # 成為靈魂夥伴後，她對使用者的稱呼
     model: str = ""  # 目前使用的 Live2D 模型資料夾名稱，空字串代表內建貓咪
     # 以下是 AI 聊天的設定；金鑰不放這裡，見 ai.py
     ai_provider: str = "claude"
@@ -33,11 +36,14 @@ class Store:
         self.folder = folder
         self.file = folder / "data.json"
         self.models_folder = folder / "models"
+        self.stories_folder = folder / "stories"  # 匯入的劇本
         self.settings = Settings()
         self.items: list[Item] = []
         self.timers: list[Timer] = []
         self.chat: list[dict] = []
         self.looks: dict[str, Look] = {}  # 角色名稱 → 表情與衣裝
+        self.affections: dict[str, Affection] = {}  # 角色名稱 → 好感度
+        self.stages: dict[str, int] = {}  # 劇情代號 → 分類
         self.models_folder.mkdir(parents=True, exist_ok=True)
         self._load()
 
@@ -54,17 +60,24 @@ class Store:
             chat = data["chat"]
             # 舊版的檔案沒有 looks，所以用 get 給一個預設值
             looks = {name: _read_look(look) for name, look in data.get("looks", {}).items()}
+            affections = {name: Affection(**a) for name, a in data.get("affections", {}).items()}
+            stages = data.get("stages", {})
         except (ValueError, KeyError, TypeError, AttributeError):
             # 檔案壞了就改名留著，不直接覆蓋掉使用者的資料
             self.file.replace(self.file.with_name(f"data.broken-{datetime.now():%Y%m%d%H%M%S}.json"))
             return
         self.settings, self.items, self.timers, self.chat = settings, items, timers, chat
-        self.looks = looks
+        self.looks, self.affections, self.stages = looks, affections, stages
 
     @property
     def look(self) -> Look:
         """目前角色的表情與衣裝；還沒有的話就新增一份。"""
         return self.looks.setdefault(self.settings.model, Look())
+
+    @property
+    def affection(self) -> Affection:
+        """目前角色的好感度。換衣服還是同一個角色，所以不受影響。"""
+        return self.affections.setdefault(self.settings.model, Affection())
 
     def save(self) -> None:
         data = {
@@ -73,6 +86,8 @@ class Store:
             "timers": [asdict(t) for t in self.timers],
             "chat": self.chat[-500:],
             "looks": {name: asdict(look) for name, look in self.looks.items()},
+            "affections": {name: asdict(a) for name, a in self.affections.items()},
+            "stages": self.stages,
         }
         # 先寫到暫存檔再換名，就算寫到一半斷電，原本的檔案也還在
         temp = self.file.with_suffix(".tmp")

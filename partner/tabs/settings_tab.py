@@ -1,4 +1,6 @@
-"""設定分頁：桌寵、AI 服務。"""
+"""設定分頁：桌寵、好感度、AI 服務。"""
+
+from datetime import datetime
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -6,7 +8,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import ai, autostart
-from .common import button, row, text_label
+from ..affection import LEVELS
+from .common import button, confirm, row, text_label
 
 URLS = [
     "https://api.openai.com/v1",
@@ -26,6 +29,8 @@ class SettingsTab(QScrollArea):
         layout = QVBoxLayout(content)
         layout.addWidget(text_label("桌寵", "heading"))
         layout.addLayout(self._pet_form())
+        layout.addWidget(text_label("好感度", "heading"))
+        layout.addLayout(self._affection_form())
         layout.addWidget(text_label("AI 聊天（選用）", "heading"))
         layout.addLayout(self._ai_form())
         layout.addStretch()
@@ -60,6 +65,50 @@ class SettingsTab(QScrollArea):
     def _save_name(self) -> None:
         self.settings.name = self.name.text().strip() or "小夥伴"
         self.app.data_changed()
+
+    # ---------- 好感度 ----------
+    def _affection_form(self) -> QFormLayout:
+        self.bar = QCheckBox("在桌寵旁邊顯示好感度條", checked=self.settings.show_affection)
+        self.bar.clicked.connect(self._show_bar)
+        self.level = QComboBox()
+        for number, level in LEVELS.items():
+            self.level.addItem(f"等級 {number}　{level.name}", number)
+        self.level.activated.connect(lambda _: self._switch_level(self.level.currentData()))
+        self.nickname = QLineEdit(self.settings.nickname, maxLength=10)
+        self.nickname.setToolTip("成為靈魂夥伴之後，她會這樣叫你")
+        self.nickname.editingFinished.connect(self._save_nickname)
+
+        form = QFormLayout()
+        form.addRow("", self.bar)
+        form.addRow("切換等級", self.level)
+        form.addRow("對你的稱呼", self.nickname)
+        form.addRow("", button("重新體驗", self._restart, plain=True))
+        return form
+
+    def _show_bar(self, on: bool) -> None:
+        self.settings.show_affection = on
+        self.app.pet.refresh_layout()
+        self.app.data_changed()
+
+    def _switch_level(self, level: int) -> None:
+        affection = self.app.store.affection
+        if level != affection.level:
+            affection.switch(level, datetime.now())
+            self.app.affection_reset()
+
+    def _save_nickname(self) -> None:
+        self.settings.nickname = self.nickname.text().strip() or "親愛的"
+        self.app.data_changed()
+
+    def _restart(self) -> None:
+        name = self.app.character.name if self.app.character else "內建貓咪"
+        text = (
+            f"要從頭開始和「{name}」相處嗎？\n\n"
+            "會清除：分數、等級、看過的劇情和紀念日。\n會保留：劇本、衣裝，以及其他角色的進度。"
+        )
+        if confirm(self, text, "重新體驗"):
+            self.app.store.affection.restart()
+            self.app.affection_reset()
 
     # ---------- AI ----------
     def _ai_form(self) -> QFormLayout:
@@ -129,6 +178,7 @@ class SettingsTab(QScrollArea):
     def refresh(self) -> None:
         self.refresh_scale()
         self.on_top.setChecked(self.settings.on_top)
+        self.level.setCurrentIndex(self.level.findData(self.app.store.affection.level))
 
     def refresh_scale(self) -> None:
         self.scale.blockSignals(True)  # 暫停訊號，避免「更新滑桿→觸發縮放→又更新滑桿」

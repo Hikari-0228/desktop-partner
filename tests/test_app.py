@@ -12,7 +12,7 @@ from PySide6.QtTest import QTest
 
 from partner import ai, models
 from partner.app import PartnerApp
-from partner.lines import LINES
+from partner.lines import LEVEL_LINES, LINES
 from partner.looks import Outfit
 from partner.schedule import Item, Timer
 from partner.store import Store
@@ -22,6 +22,8 @@ from partner.tabs.switch_dialog import SwitchDialog
 @pytest.fixture
 def app(qt, tmp_path):
     app = PartnerApp(Store(tmp_path))
+    app.store.affection.level = 3  # 好朋友的台詞就是一般的台詞
+    app.affection_reset()
     app.open_panel("todo")
     QTest.qWait(50)
     yield app
@@ -196,9 +198,16 @@ def test_dragging_hard(app):
         for x in (-150, 150):
             pet.mouseMoveEvent(_move(pet, spot + QPoint(x, 0)))
             QTest.qWait(10)
-    assert pet.drag_level == "drag_hard" and pet.bubble in LINES["drag_hard"]
+    assert pet.drag_level == "drag_hard" and pet.bubble in LEVEL_LINES[3]["drag_fun"]
+    assert pet.bond.shakes == 1  # 同一次拖曳只算一次
     QTest.mouseRelease(pet, Qt.MouseButton.LeftButton, pos=spot)
-    assert pet.bubble in LINES["dizzy"]
+    pet.bond.affection.level = 1
+    app.affection_reset()
+    pet._feel_strength = lambda _: None
+    pet.drag_reaction = pet.bond.shaken(time.monotonic())
+    pet.press, pet.dragging = (spot, pet.pos()), True
+    QTest.mouseRelease(pet, Qt.MouseButton.LeftButton, pos=spot)
+    assert pet.bubble in LEVEL_LINES[1]["dizzy"]
 
 
 def _move(pet, pos):
@@ -229,6 +238,131 @@ def test_chat_success_and_failure(app, monkeypatch):
     chat.send()
     wait_until(lambda: not chat.worker)
     assert len(app.store.chat) == 2 and chat.input.toPlainText() == "第二句" and app.message.text() == "連不上"
+
+
+def _play_to_the_end(app, kind):
+    """一直點下一句；遇到選擇就選指定的種類。"""
+    from partner.story import Option
+
+    player = app.panel.affection.player
+    for _ in range(100):
+        if player.done:
+            return
+        if player.choices.isVisibleTo(player):
+            player.choose(Option(kind, "選這個"))
+        else:
+            QTest.mouseClick(player.room.viewport(), Qt.MouseButton.LeftButton)
+    raise AssertionError("劇情沒有結束")
+
+
+def test_story_scores_once_and_hides_pet(app):
+    tab, affection = app.panel.affection, app.store.affection
+    app.open_panel("affection")
+    affection.met = datetime.now().date().isoformat()
+    book = next(b for b in tab.library.books() if b.id.startswith("3_"))
+    tab.play(book.id, book.story)
+    assert not app.pet.isVisible() and tab.player.isVisible()
+    tab.close_story()  # 中途離開不計分
+    assert app.pet.isVisible() and affection.points == 0 and not affection.seen
+
+    tab.play(book.id, book.story)
+    _play_to_the_end(app, "好")
+    assert affection.points == 6 and affection.seen == [book.id]
+    tab.close_story()
+    tab.play(book.id, book.story)
+    _play_to_the_end(app, "好")
+    assert affection.points == 6
+
+
+def test_story_pauses_when_switching_tabs(app):
+    tab = app.panel.affection
+    app.open_panel("affection")
+    book = tab.library.books()[0]
+    tab.play(book.id, book.story)
+    said = len(tab.player.room.bubbles)
+    app.open_panel("todo")
+    assert app.pet.isVisible()
+    app.open_panel("affection")
+    assert not app.pet.isVisible() and len(tab.player.room.bubbles) == said
+    app.show_pet()  # 劇情中不會同時出現兩個
+    assert not app.pet.isVisible()
+    app.store.items.append(Item("喝水", at=datetime.now()))
+    app.check_reminders()  # 桌寵藏起來時，提醒還是看得到
+    assert app.alerter.card.isVisible() and not app.pet.isVisible()
+    tab.close_story()
+    assert app.pet.isVisible() and app.pet.aura
+
+
+def test_confession(app):
+    tab, affection = app.panel.affection, app.store.affection
+    affection.switch(4, datetime.now())
+    app.affection_reset()
+    app.earn(150)
+    QTest.qWait(50)
+    app.pet.grab()
+    assert app.pet.has_words and not tab.invitation.isHidden()
+    QTest.mouseClick(app.pet, Qt.MouseButton.LeftButton, pos=app.pet.marker_area.center().toPoint())
+    assert tab.playing == "confession"
+    _play_to_the_end(app, "無感")
+    assert affection.waiting and affection.level == 4 and not app.pet.has_words  # 她會等，不再追問
+    tab.close_story()
+    assert tab.listen.text() == "回覆她" and not tab.invitation.isHidden()
+    tab.listen.click()
+    assert tab.playing == "reply"
+    _play_to_the_end(app, "好")
+    assert affection.level == 5 and affection.since and app.pet.talker.level == 5
+    tab.close_story()
+    assert tab.invitation.isHidden() and "confession" in [b.id for b in tab.library.books()]
+
+
+def test_proactive_chat(app, monkeypatch):
+    app.store.affection.meet(datetime.now().date())
+    app.next_chat = 0
+    app.pet.say("")
+    app.tick()
+    assert app.pet.bubble in LEVEL_LINES[3]["chat"]
+    app.store.timers.append(Timer.start("番茄鐘", 25, datetime.now()))
+    app.pet.say("")
+    app.tick()
+    app.next_chat = 0
+    app.tick()
+    assert app.pet.bubble == ""  # 專心時不打擾
+
+
+def test_petting_a_stranger(app):
+    app.store.affection.switch(1, datetime.now())
+    app.store.affection.points = 10
+    app.affection_reset()
+    pet = app.pet
+    pet._start_petting()
+    for i in range(24):
+        pet._rub(pet._head()[0] + (50 if i % 2 else -50))
+    assert not pet.hearts.hearts and pet.bubble in LEVEL_LINES[1]["refuse_head"]
+    assert app.store.affection.points == 9  # 整段時間只算一次
+    pet._stop_petting()
+
+
+def test_affection_bar_can_be_hidden(app):
+    pet = app.pet
+    center = pet.x() + pet._body().center().x()
+    app.panel.pages["settings"]._show_bar(False)
+    pet.grab()
+    assert pet.bar_area.isEmpty() and abs(pet.x() + pet._body().center().x() - center) <= 1
+
+
+def test_import_dialog(app):
+    from partner.story import EXAMPLE
+    from partner.tabs.story_dialogs import ImportDialog, PromptDialog
+
+    dialog = ImportDialog(app.panel, 3)
+    assert not dialog.add.isEnabled() and dialog.stage == 3
+    dialog.input.setPlainText("標題：a\n> 嗨")
+    assert not dialog.add.isEnabled() and "第 2 行" in dialog.preview.toPlainText()
+    dialog.input.setPlainText(EXAMPLE)
+    assert dialog.add.isEnabled() and "下雨的午後" in dialog.preview.toPlainText()
+    prompt = PromptDialog(app.panel, "小花", "", 2)
+    prompt.topic.setText("看海")
+    assert "看海" in prompt.prompt.toPlainText()
 
 
 def test_pdf_tab(app, tmp_path):

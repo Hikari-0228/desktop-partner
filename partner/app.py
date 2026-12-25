@@ -1,5 +1,6 @@
 """總指揮：建立所有視窗，並負責它們之間的溝通。"""
 
+import random
 import signal
 import sys
 import time
@@ -11,7 +12,9 @@ from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import models, schedule, worker
+from .affection import TIMER, Bond
 from .alert import SNOOZE, Alerter
+from .lines import LEVEL_UP
 from .looks import Look
 from .panel import TABS, Panel
 from .paths import ASSETS, data_folder
@@ -21,6 +24,7 @@ from .style import stylesheet
 from .tabs.common import text_label
 
 IDLE_MINUTES = 10  # 滑鼠這麼久沒動，就自動關閉桌寵
+CHAT_EVERY = 15 * 60, 30 * 60  # 好朋友以上，每隔多少秒會主動說話（隨機取中間的數）
 
 
 class PartnerApp(QObject):
@@ -28,6 +32,8 @@ class PartnerApp(QObject):
         super().__init__()
         self.store = store
         self.pet = PetWindow(store.settings)
+        self.in_story = False  # 正在播劇情，桌寵暫時從桌面藏起來
+        self.next_chat = time.monotonic() + random.uniform(*CHAT_EVERY)
         self.panel = Panel(self)
         self.panel.refresh()
         self.message = None
@@ -42,6 +48,10 @@ class PartnerApp(QObject):
         self.pet.changed.connect(self._pet_changed)
 
         self.pet.badge_clicked.connect(lambda: self.open_panel("timer" if self.store.timers else "todo"))
+
+        self.pet.bar_clicked.connect(lambda: self.open_panel("affection"))
+        self.pet.marker_clicked.connect(self._listen)
+        self.pet.bonded.connect(self.affection_changed)
 
         self.alerter = Alerter()
         self.alerter.dismissed.connect(self._alarm_ended)
@@ -77,6 +87,7 @@ class PartnerApp(QObject):
 
     def load_model(self) -> None:
         self.pet.look = self.store.look
+        self._bind_affection()
         try:
             self.pet.use_model(self.model_file())
         except Exception as error:  # 模型壞掉或顯示卡不支援
@@ -88,8 +99,90 @@ class PartnerApp(QObject):
                 return
             self.store.settings.model = ""
             self.pet.look = Look()
+            self._bind_affection()
             self.pet.use_model(None)
             self.pet.say(f"模型載入失敗：{error}", 9)
+
+    # ---------- 好感度 ----------
+    def _bind_affection(self) -> None:
+        """讓桌寵使用目前角色的好感度。換衣服也會走到這裡，那就保留剛才的互動。"""
+        affection = self.store.affection
+        if self.pet.bond.affection is not affection:
+            self.pet.bond = Bond(affection)
+        self.level = affection.level
+        self._apply_affection()
+        self.panel.affection.character_changed()
+
+    def _apply_affection(self) -> None:
+        affection, settings = self.store.affection, self.store.settings
+        self.pet.talker.level, self.pet.talker.you = affection.level, settings.nickname
+        self.pet.has_words = affection.ready and not affection.waiting
+
+    def affection_changed(self) -> None:
+        """好感度可能有變化時呼叫：存檔、更新畫面，剛升級的話說一句話。"""
+        level = self.store.affection.level
+        self._apply_affection()
+        if level > self.level:
+            self.pet.feel("fun")
+            self.pet.say(self.pet.talker.fill(LEVEL_UP[level]), 8)
+        self.level = level
+        self.data_changed()
+
+    def affection_reset(self) -> None:
+        """在設定切換等級或重新體驗之後。"""
+        self.pet.bond.forget()
+        self.level = self.store.affection.level  # 自己切換的，不算升級
+        self._apply_affection()
+        self.data_changed()
+
+    def earn(self, points: int) -> None:
+        self.store.affection.add(points)
+        self.affection_changed()
+
+    def _listen(self) -> None:
+        """點了「有話想說」。"""
+        self.open_panel("affection")
+        self.panel.affection.play_confession()
+
+    def enter_story(self) -> None:
+        if not self.in_story:
+            self.in_story = True
+            self.pet_was_visible = self.pet.isVisible()
+            self.pet.hide()
+
+    def leave_story(self) -> None:
+        if self.in_story:
+            self.in_story = False
+            if self.pet_was_visible:
+                self.show_pet()
+                if self.alerter.active:  # 播放期間跳出的提醒還沒處理
+                    self.pet.set_alarm(True)
+
+    def _accompany(self, now: datetime) -> None:
+        """每天第一次見面、紀念日，以及主動搭話。都只有對話泡泡，沒有聲音。"""
+        pet, affection = self.pet, self.store.affection
+        busy = pet.bubble or pet.petting or pet.press or self.alerter.active or self.panel.chat.worker
+        if not pet.isVisible() or busy:
+            return
+        if affection.meet(now.date()):
+            if words := affection.anniversary(now.date()):
+                pet.feel("fun")
+                pet.say(pet.talker.fill(words), 12)
+            self.affection_changed()
+        elif time.monotonic() >= self.next_chat:
+            self.next_chat = time.monotonic() + random.uniform(*CHAT_EVERY)
+            if affection.level >= 3 and pet.base != "focus":  # 計時專心的時候不打擾
+                self._start_chat()
+
+    def _start_chat(self) -> None:
+        pet = self.pet
+        if pet.bond.level >= 4 and random.random() < 0.4:
+            pet.bond.ask_for_petting(time.monotonic())
+            pet.feel("ask", 8)
+            pet.say(pet.talker.line("ask_pet"), 10)
+        else:
+            pet.feel("click", 6)
+            pet.say(pet.talker.line("chat"), 8)
 
     @property
     def character(self) -> Path | None:
@@ -112,6 +205,7 @@ class PartnerApp(QObject):
         self.pet.set_badges(badges if store.settings.show_badges else [])
         self.tray.setToolTip("\n".join([store.settings.name, *(text for text, _ in badges)]))
         self.pet.set_base(self._situation(now))
+        self._accompany(now)
         self._check_idle()
 
     def _check_idle(self) -> None:
@@ -125,6 +219,8 @@ class PartnerApp(QObject):
             self.resting = True
 
     def show_pet(self) -> None:
+        if self.in_story:
+            return  # 角色正在好感度分頁裡，等劇情結束再回到桌面
         self.mouse_moved = time.monotonic()  # 重新計時，才不會一出現又馬上關閉
         self.resting = False
         self.pet.show()
@@ -145,14 +241,22 @@ class PartnerApp(QObject):
 
     def _snooze(self, names: list[str]) -> None:
         for name in names:
-            self.store.timers.append(schedule.Timer.start(name, SNOOZE, datetime.now()))
+            timer = schedule.Timer.start(name, SNOOZE, datetime.now())
+            timer.snoozed = True
+            self.store.timers.append(timer)
         self.data_changed()
 
     def check_reminders(self) -> None:
-        due = schedule.collect_due(self.store.items, self.store.timers, datetime.now())
+        now = datetime.now()
+        finished = schedule.count_finished(self.store.timers, now)
+        due = schedule.collect_due(self.store.items, self.store.timers, now)
         if not due:
             return
+        if finished:
+            self.earn(finished * TIMER)
         self.data_changed()
+        if self.in_story:  # 桌寵藏起來了，所以卡片改放在面板旁邊
+            return self.alerter.alert([(title, body) for _, title, body in due], self.panel)
         self.show_pet()
         self.pet.feel(due[0][0], 12)  # 第一個值是種類：timer、todo 或 event，和情況的代號一樣
         self.pet.set_alarm(True)
@@ -220,7 +324,8 @@ class PartnerApp(QObject):
         on_top = QAction("永遠在最上層", menu, checkable=True, checked=self.store.settings.on_top)
         on_top.triggered.connect(self.set_on_top)
         menu.addAction(on_top)
-        menu.addAction("隱藏桌寵" if self.pet.isVisible() else "顯示桌寵", self.toggle_pet)
+        toggle = menu.addAction("隱藏桌寵" if self.pet.isVisible() else "顯示桌寵", self.toggle_pet)
+        toggle.setEnabled(not self.in_story)
         menu.addSeparator()
         menu.addAction("結束", QApplication.quit)
         return menu

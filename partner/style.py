@@ -2,8 +2,8 @@
 
 from .paths import ASSETS
 
-LIGHT = {"bg": "#f4f6f5", "card": "#ffffff", "ink": "#1d2b28", "soft": "#5c6d68", "line": "#d5ddda", "main": "#2f6f63", "on": "#ffffff", "warm": "#b8492c"}
-DARK = {"bg": "#18211f", "card": "#22302c", "ink": "#e8efec", "soft": "#a2b3ae", "line": "#3a4b46", "main": "#7cc4b4", "on": "#10201c", "warm": "#f0a48b"}
+LIGHT = {"bg": "#f4f6f5", "room": "#e8edeb", "card": "#ffffff", "ink": "#1d2b28", "soft": "#5c6d68", "line": "#d5ddda", "main": "#2f6f63", "on": "#ffffff", "warm": "#b8492c"}
+DARK = {"bg": "#18211f", "room": "#121a18", "card": "#22302c", "ink": "#e8efec", "soft": "#a2b3ae", "line": "#3a4b46", "main": "#7cc4b4", "on": "#10201c", "warm": "#f0a48b"}
 
 # {{ }} 是為了在 format 之後留下真正的大括號
 QSS = """
@@ -41,6 +41,16 @@ QLabel#clock {{ font-size: 26px; min-width: 100px; }}
 QLabel#user, QLabel#assistant {{ border-radius: 10px; padding: 8px 12px; }}
 QLabel#user {{ background: {main}; color: {on}; margin: 5px 0 5px 60px; }}
 QLabel#assistant {{ background: {card}; border: 1px solid {line}; margin: 5px 60px 5px 0; }}
+QLabel#her, QLabel#me {{ border-radius: 14px; padding: 8px 13px; }}
+QLabel#her {{ background: {card}; border: 1px solid {line}; }}
+QLabel#me {{ background: {main}; color: {on}; border: 1px solid {main}; }}
+QLabel#scene {{ color: {soft}; font-size: 12px; padding: 6px 0; }}
+QLabel#small {{ color: {soft}; font-size: 12px; }}
+QLabel#good {{ color: {main}; }}
+ChatRoom, ChatRoom > QWidget > QWidget, QWidget#room {{ background: {room}; }}
+QWidget#room {{ border-top: 1px solid {line}; }}
+QPushButton#choice {{ background: {card}; color: {ink}; border: 1.5px solid {main}; border-radius: 9px; padding: 9px 12px; }}
+QPushButton#choice:hover, QPushButton#choice:focus {{ background: {bg}; border: 2px solid {main}; }}
 QLabel#toast {{ background: {ink}; color: {bg}; border-radius: 9px; padding: 10px 14px; }}
 QFrame#alert {{ background: {card}; border: 3px solid #f2b134; border-radius: 18px; }}
 QLabel#alertTitle {{ font-size: 26px; font-weight: bold; }}
