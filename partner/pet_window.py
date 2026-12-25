@@ -275,7 +275,7 @@ class PetWindow(QWidget):
         top = BUBBLE - height - 18
         if self.petting:  # 往上讓開，才不會蓋住小手
             _, head, unit = self._head()
-            top = max(2, min(top, head - unit * 2.4 - height - 14))
+            top = max(2, min(top, head - unit * 1.5 - height - 14))
         box = QRectF((self.width() - width) / 2 - 12, top, width + 24, height + 14)
         painter.setPen(QPen(QColor("#2f6f63"), 1.5))
         painter.setBrush(QColor("white"))
@@ -431,7 +431,7 @@ class PetWindow(QWidget):
         painter.save()
         painter.translate(x, top + away * away * unit * 0.6 + self._hop_height())  # 頭是圓的，越旁邊越低
         painter.rotate(away * 14)
-        width = unit * 3.6
+        width = unit * 2.1
         self.hand.render(painter, QRectF(-width * 0.42, -width * 0.6, width, width * 100 / 120))
         painter.restore()
 
