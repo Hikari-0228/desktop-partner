@@ -134,6 +134,16 @@ def test_right_click_opens_menu_but_holding_pets(app):
     assert not pet.petting and len(menus) == 1 and pet.bubble in LINES["petting_end"]
 
 
+def test_changing_size_talks(app):
+    pet = app.pet
+    for scale, key in ((1.1, "bigger"), (0.9, "smaller"), (3, "biggest"), (0.1, "smallest")):
+        pet.set_scale(scale)
+        assert pet.bubble in LINES[key]
+    said = pet.bubble
+    pet.set_scale(0.1)  # 馬上再轉一格，不會一直換句子
+    assert pet.bubble == said
+
+
 def test_dragging_hard(app):
     pet, spot = app.pet, QPoint(150, 340)
     QTest.mousePress(pet, Qt.MouseButton.LeftButton, pos=spot)

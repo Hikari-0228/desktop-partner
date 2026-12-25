@@ -34,6 +34,8 @@ SITUATIONS = {
     "drag_soft": Situation("被輕輕移動", ("smile", "shy")),
     "drag": Situation("被拖著走", ("surprise", "shy")),
     "drag_hard": Situation("被用力甩", ("shout", "cry", "anger", "sad", "surprise")),
+    "bigger": Situation("被放大", ("doya", "joy", "smile")),
+    "smaller": Situation("被縮小", ("surprise", "sad", "shy")),
     "timer": Situation("計時結束", ("joy", "happy", "smile")),
     "todo": Situation("待辦提醒", ("notice", "surprise", "smile")),
     "event": Situation("行程開始", ("notice", "surprise", "smile")),

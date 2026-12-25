@@ -36,7 +36,7 @@ def test_cat():
 
 
 def test_every_place_has_lines_and_a_face_setting():
-    for key in ("head", "face", "hand", "body", "leg", "click", "teased", "drag_soft", "drag", "drag_hard"):
+    for key in ("head", "face", "hand", "body", "leg", "click", "teased", "drag_soft", "drag", "drag_hard", "bigger", "smaller"):
         assert LINES[key] and key in SITUATIONS
 
 

@@ -19,6 +19,7 @@ BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
 BUBBLE = 120  # 上方留給對話泡泡的高度
 FPS = 30
 HOLD = 300  # 右鍵按住多久（毫秒）才算摸頭，比這短就是打開選單
+MIN_SCALE, MAX_SCALE = 0.4, 2.5  # 桌寵最小和最大的倍率
 TEASED = 6  # 半分鐘內被點這麼多下，就會開始抱怨
 
 
@@ -61,6 +62,7 @@ class PetWindow(QWidget):
         self.heart_count = 0
         self.hearts = Hearts()
         self.pet_talk = 0.0  # 下一次可以說話的時間
+        self.scale_said, self.scale_talk = "", 0.0  # 縮放時上一次的反應，以及下一次可以說話的時間
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAcceptDrops(True)
@@ -108,10 +110,29 @@ class PetWindow(QWidget):
     def set_scale(self, scale: float) -> None:
         feet = self.geometry().bottomLeft().y()
         center = self.geometry().center().x()
-        self.settings.scale = round(min(2.5, max(0.4, scale)), 2)
+        before = self.settings.scale
+        self.settings.scale = round(min(MAX_SCALE, max(MIN_SCALE, scale)), 2)
         self.apply_size()
         self.move(center - self.width() // 2, feet - self.height() + 1)  # 腳底位置不變
         self._remember()
+        self._feel_scale(before, scale)
+
+    def _feel_scale(self, before: float, wanted: float) -> None:
+        """放大或縮小時的反應。滾輪一次會轉好幾格，所以同一種反應隔幾秒才再說一次。"""
+        if wanted > MAX_SCALE:
+            key = "biggest"
+        elif wanted < MIN_SCALE:
+            key = "smallest"
+        elif self.settings.scale == before:
+            return
+        else:
+            key = "bigger" if self.settings.scale > before else "smaller"
+        now = time.monotonic()
+        if key == self.scale_said and now < self.scale_talk:
+            return
+        self.scale_said, self.scale_talk = key, now + 4
+        self.feel("bigger" if key in ("bigger", "biggest") else "smaller")
+        self.say(self.talker.line(key))
 
     def _remember(self) -> None:
         self.settings.x, self.settings.y = self.x(), self.y()
