@@ -35,6 +35,10 @@ ASK_LASTS = 5 * MINUTE  # 她主動討摸之後，多久內摸她才有加分
 DAILY, TODO, TIMER = 1, 1, 1  # 每天第一次見面、完成待辦、跑完計時各加幾分
 ASKED_PET = 2  # 她討摸時摸她加幾分
 
+# 比較敏感的地方，還不熟就碰會很生氣，熟了之後只會害羞。右邊是 {等級: 加幾分}，沒寫到的等級不扣分
+SENSITIVE = ("ear", "neck", "waist", "tail")
+SENSITIVE_POINTS = {1: -2, 2: -1}
+
 # 等級: (連續甩幾次以內還可以接受, 超過後每次加幾分)
 SHAKE = {1: (0, -2), 2: (1, -1), 3: (3, -1), 4: (5, 0), 5: (0, 0)}
 
@@ -159,7 +163,13 @@ class Bond:
         return self.affection.level
 
     def touched(self, place: str, now: float) -> Reaction:
-        """被摸頭（head）或牽手（hand）。"""
+        """被碰到某個部位。頭、手和敏感的地方有特別的規則，其他部位照平常的反應。"""
+        if place in SENSITIVE:
+            points = SENSITIVE_POINTS.get(self.level, 0)
+            self.affection.add(points)
+            return Reaction(place, "angry" if points else "ask", liked=not points)
+        if place not in self.touches:
+            return Reaction()
         refuse = Reaction(f"refuse_{place}", "refuse", liked=False)
         if self.level == 1:
             self.affection.add(-1)

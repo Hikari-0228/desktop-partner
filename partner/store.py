@@ -20,6 +20,7 @@ class Settings:
     on_top: bool = True
     show_badges: bool = True  # 在桌寵腳邊顯示倒數
     show_affection: bool = True  # 在桌寵旁邊顯示好感度條
+    stage_locked: bool = False  # 鎖住好感度畫面裡角色的大小和高度
     nickname: str = "親愛的"  # 成為靈魂夥伴後，她對使用者的稱呼
     model: str = ""  # 目前使用的 Live2D 模型資料夾名稱，空字串代表內建貓咪
     # 以下是 AI 聊天的設定；金鑰不放這裡，見 ai.py

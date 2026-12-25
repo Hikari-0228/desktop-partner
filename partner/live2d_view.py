@@ -63,6 +63,10 @@ class Live2DView:
         for group, motions in (config["FileReferences"].get("Motions") or {}).items():
             for index, motion in enumerate(motions):
                 self.moves[motion["File"]] = (group, index)
+        # moc3 檔的第 5 個位元組是格式版本。live2d-py 1.1.1 查詢第 6 版（Cubism 5.3）的部件時會讓整個程式當掉，
+        # 所以這種模型不查部件，只用臉的位置來推算點到哪裡
+        with (self.folder / config["FileReferences"]["Moc"]).open("rb") as moc:
+            self.knows_parts = moc.read(5)[4] < 6
         self.idle_moves = [f for f, (group, _) in self.moves.items() if "idle" in f"{group}/{f}".lower()]
         self.base_move = ""  # 持續中的情況指定的動作；空字串代表輪流播放待機動作
         self.move_ends = 0.0  # 會無限循環的動作，要在這個時間點停下來
@@ -149,7 +153,7 @@ class Live2DView:
     def place_at(self, x: float, y: float) -> str:
         """點到的部位；x 和 y 是 0 到 1 的比例。"""
         width, height = self.canvas.width(), self.canvas.height()
-        parts = self.model.HitPart(x * width, y * height, True)
+        parts = self.model.HitPart(x * width, y * height, True) if self.knows_parts else []
         face = self.face
         if face:
             face = Face(face.x * width, face.eyes * height, face.mouth * height)

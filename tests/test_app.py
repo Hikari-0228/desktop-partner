@@ -108,11 +108,11 @@ def test_clicking_different_places(app):
     app.panel.hide()
     pet, felt = app.pet, []
     pet.feel = lambda situation, *_: felt.append(situation)
-    for y in (100, 250, 340, 395):
+    for y in (170, 250, 340, 395):
         QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=pet._body().topLeft().toPoint() + QPoint(150, y))
         wait_until(lambda: not pet.click_timer.isActive())
         assert pet.bubble
-    assert felt == ["head", "face", "body", "hand"]
+    assert felt == ["head", "face", "ask", "hand"]  # 340 是肚子，好朋友只會害羞
     for _ in range(2):
         pet._clicked()
     assert felt[-1] == "teased"
@@ -291,6 +291,39 @@ def test_story_pauses_when_switching_tabs(app):
     assert app.alerter.card.isVisible() and not app.pet.isVisible()
     tab.close_story()
     assert app.pet.isVisible() and app.pet.aura
+
+
+def test_stage_can_be_adjusted_and_locked(app):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    tab = app.panel.affection
+    app.open_panel("affection")
+    book = tab.library.books()[0]
+    tab.play(book.id, book.story)
+    QTest.qWait(50)
+    stage, look = tab.player.stage, app.store.look
+
+    def wheel():
+        spot, none = QPointF(100, 100), Qt.MouseButton.NoButton
+        event = QWheelEvent(spot, spot, QPoint(), QPoint(0, 120), none, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        stage.wheelEvent(event)
+
+    wheel()
+    QTest.mousePress(stage, Qt.MouseButton.LeftButton, pos=QPoint(50, 100))
+    stage.mouseMoveEvent(_move(stage, QPoint(150, 140)))
+    QTest.mouseRelease(stage, Qt.MouseButton.LeftButton, pos=QPoint(150, 140))
+    assert look.zoom == pytest.approx(1.06) and look.lift > 0
+    assert stage._box().center().x() == pytest.approx(stage.width() / 2)  # 左右永遠置中
+    saved = Store(app.store.folder).look
+    assert (saved.zoom, saved.lift) == (look.zoom, look.lift)
+
+    stage.lock.click()
+    before = look.zoom, look.lift
+    wheel()
+    QTest.mousePress(stage, Qt.MouseButton.LeftButton, pos=QPoint(50, 100))
+    stage.mouseMoveEvent(_move(stage, QPoint(50, 160)))
+    assert (look.zoom, look.lift) == before and Store(app.store.folder).settings.stage_locked
 
 
 def test_confession(app):

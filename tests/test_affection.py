@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from partner.affection import Affection, Bond
+from partner.affection import SENSITIVE, Affection, Bond
 from partner.lines import LEVEL_LINES, LEVEL_UP, LINES, Talker
 from partner.looks import SITUATIONS
 from partner.schedule import Item, Timer, count_finished
@@ -36,6 +36,13 @@ def test_level_4_waits_for_an_answer():
     assert a.level == 5 and a.since == NOW and not a.waiting
     a.add(-2)
     assert a.points == 0 and a.level == 5
+
+
+@pytest.mark.parametrize("level, points, feel", [(1, 18, "angry"), (2, 19, "angry"), (3, 20, "ask"), (4, 20, "ask")])
+def test_sensitive_places(level, points, feel):
+    bond = bond_at(level)
+    reaction = bond.touched("ear", 0)
+    assert bond.affection.points == points and reaction.feel == feel and reaction.line == "ear"
 
 
 def test_strangers_do_not_like_to_be_touched():
@@ -137,7 +144,7 @@ def test_affection_is_saved_for_each_character(tmp_path):
 def test_every_level_can_say_every_line():
     talker = Talker()
     talker.you = "阿佑"
-    always = ["head", "face", "hand", "click", "teased", "petting", "petting_end", "drag_hard", "dizzy"]
+    always = [*SENSITIVE, "shoulder", "bigger", "smaller", "huge", "tiny", "biggest", "smallest", "head", "face", "hand", "click", "teased", "petting", "petting_end", "drag_hard", "dizzy"]
     needed = {1: ["refuse_head", "refuse_hand"], 2: ["refuse_head", "refuse_hand"], 3: ["hand_weird", "drag_fun", "chat"]}
     needed[4] = needed[5] = ["drag_fun", "chat", "ask_pet", "pet_thanks"]
     for level in LEVEL_LINES:
@@ -146,4 +153,7 @@ def test_every_level_can_say_every_line():
             assert "{" not in talker.line(key)
     every = [text for group in LEVEL_LINES.values() for lines in group.values() for text in lines] + list(LEVEL_UP.values())
     assert all(len(text) <= 26 for text in every)
+    for key in (*SENSITIVE, "bigger", "smaller", "huge", "tiny", "biggest", "smallest"):
+        lines = {level: tuple(LEVEL_LINES[level].get(key) or LINES[key]) for level in LEVEL_LINES}
+        assert len(set(lines.values())) == 5, key  # 五個等級的台詞都不一樣
     assert {"refuse", "ask", "fun"} <= set(SITUATIONS) and not set(LEVEL_UP) & {1} and LINES

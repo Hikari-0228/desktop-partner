@@ -28,10 +28,12 @@ SITUATIONS = {
     "face": Situation("戳臉", ("shy", "surprise")),
     "hand": Situation("牽手", ("shy", "smile", "joy")),
     "body": Situation("點身體", ("surprise", "question")),
+    "shoulder": Situation("拍肩膀", ("smile", "surprise")),
     "leg": Situation("點腳", ("surprise", "question")),
     "click": Situation("點其他地方", ("smile", "joy", "happy")),
     "teased": Situation("一直被點", ("anger", "angry", "disappoint")),
     "refuse": Situation("不想被碰（好感度還不夠）", ("disappoint", "anger", "angry", "sad")),
+    "angry": Situation("敏感的地方被碰，很生氣", ("anger", "angry", "shout", "disappoint")),
     "ask": Situation("害羞、撒嬌", ("shy", "smile", "joy")),
     "fun": Situation("玩得很開心", ("joy", "happy", "smile")),
     "drag_soft": Situation("被輕輕移動", ("smile", "shy")),
@@ -75,6 +77,8 @@ class Look:
     faces: dict[str, str] = field(default_factory=dict)  # 情況代號 → 表情名稱
     moves: dict[str, str] = field(default_factory=dict)  # 情況代號 → 動作檔名
     outfits: list[Outfit] = field(default_factory=list)
+    zoom: float = 1.0  # 在好感度畫面裡的大小
+    lift: float = 0.0  # 在好感度畫面裡往下移多少，負的是往上
     wearing: str = ""  # 目前穿的衣服名稱；空字串代表原本的衣服
 
     @property

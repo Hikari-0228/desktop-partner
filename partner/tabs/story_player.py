@@ -5,8 +5,9 @@ from collections import deque
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from ..pet_window import SHARPEST
 from ..story import Choice, Line, Option, Story, face_for
 from .common import button, list_row, text_label
 
@@ -14,25 +15,96 @@ FPS = 30
 
 
 class Stage(QWidget):
-    """舞台：畫出目前的角色和衣裝。直接借用桌寵的模型來畫，不必載入第二份。"""
+    """舞台：畫出目前的角色和衣裝。直接借用桌寵的模型來畫，不必載入第二份。
 
-    def __init__(self, pet):
+    滾輪調整大小，上下拖曳調整高度；左右永遠置中。調好之後可以鎖定。
+    每個角色的大小和高度分開記在 Look 裡。
+    """
+
+    MIN_ZOOM, MAX_ZOOM = 0.5, 4.0
+
+    def __init__(self, app):
         super().__init__()
-        self.pet = pet
+        self.app, self.pet = app, app.pet
+        self.drag_from = None  # 拖曳開始時的 (滑鼠高度, 角色高度)
+        self.hint = text_label("滾輪縮放，上下拖曳調整高度", "small")
+        self.hint.setWordWrap(False)
+        self.hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.lock = QPushButton(checkable=True, checked=app.store.settings.stage_locked, objectName="lock")
+        self.lock.clicked.connect(self._lock)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 6, 0, 0)
+        layout.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addStretch()
+        layout.addWidget(self.lock, 0, Qt.AlignmentFlag.AlignTop)
+        self._show_lock()
         self.setMinimumHeight(190)
         self.timer = QTimer(self, interval=1000 // FPS, timeout=self._next_frame)
 
+    # ---------- 大小、高度與鎖定 ----------
+    def _lock(self, on: bool) -> None:
+        self.app.store.settings.stage_locked = on
+        self.app.store.save()
+        self._show_lock()
+
+    def _show_lock(self) -> None:
+        locked = self.lock.isChecked()
+        self.lock.setText("已鎖定" if locked else "鎖定")
+        self.lock.setToolTip("按一下解除鎖定" if locked else "鎖定角色的大小和高度，避免不小心移動")
+        self.hint.setVisible(not locked)
+        self.setCursor(Qt.CursorShape.ArrowCursor if locked else Qt.CursorShape.SizeVerCursor)
+        self.lock.setCursor(Qt.CursorShape.ArrowCursor)
+        self.drag_from = None
+
+    def _adjust(self, zoom: float, lift: float) -> None:
+        look = self.app.store.look
+        look.zoom = min(self.MAX_ZOOM, max(self.MIN_ZOOM, zoom))
+        # 不管怎麼移，角色至少有一部分留在畫面正中間，才不會找不到
+        limit = look.zoom / 2
+        look.lift = min(limit, max(-limit, lift))
+        self.fit()
+        self.update()
+
+    def wheelEvent(self, event) -> None:
+        event.accept()
+        if self.lock.isChecked() or not event.angleDelta().y():
+            return
+        look = self.app.store.look
+        zoom = look.zoom * (1.06 if event.angleDelta().y() > 0 else 1 / 1.06)
+        zoom = min(self.MAX_ZOOM, max(self.MIN_ZOOM, zoom))
+        self._adjust(zoom, look.lift * zoom / look.zoom)  # 以畫面中央為中心縮放，看著臉放大就會一直看著臉
+        self.app.store.save()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and not self.lock.isChecked():
+            self.drag_from = event.position().y(), self.app.store.look.lift
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.drag_from:
+            start, lift = self.drag_from
+            self._adjust(self.app.store.look.zoom, lift + (event.position().y() - start) / (self.height() - 8))
+
+    def mouseReleaseEvent(self, _event) -> None:
+        if self.drag_from:
+            self.drag_from = None
+            self.app.store.save()
+
+    # ---------- 繪圖 ----------
     def _box(self) -> QRectF:
-        """角色的範圍：維持原本的比例，盡量放大並置中。"""
+        """角色的範圍：維持原本的比例，左右置中。"""
+        look = self.app.store.look
         body = self.pet._body()
         height = self.height() - 8
         width = min(self.width(), height * body.width() / body.height())
         height = width * body.height() / body.width()
-        return QRectF((self.width() - width) / 2, self.height() - height, width, height)
+        middle = self.height() - height / 2 + look.lift * (self.height() - 8)
+        width, height = width * look.zoom, height * look.zoom
+        return QRectF((self.width() - width) / 2, middle - height / 2, width, height)
 
     def fit(self) -> None:
         if self.pet.live:
-            self.pet.live.resize((self._box().size() * self.devicePixelRatioF()).toSize())
+            size = self._box().size()
+            self.pet.live.resize((size * min(self.devicePixelRatioF(), SHARPEST / size.width())).toSize())
 
     def showEvent(self, _event) -> None:
         self.fit()
@@ -126,7 +198,7 @@ class StoryPlayer(QWidget):
         self.steps: deque[Line | Choice] = deque()  # 還沒播的內容
         self.title = text_label("")
         self.leave = button("離開", self.left.emit, plain=True)
-        self.stage = Stage(app.pet)
+        self.stage = Stage(app)
         self.room = ChatRoom()
         self.room.clicked.connect(self.next)
         self.more = QPushButton("點一下繼續 ▼")

@@ -49,6 +49,8 @@ QLabel#small {{ color: {soft}; font-size: 12px; }}
 QLabel#good {{ color: {main}; }}
 ChatRoom, ChatRoom > QWidget > QWidget, QWidget#room {{ background: {room}; }}
 QWidget#room {{ border-top: 1px solid {line}; }}
+QPushButton#lock {{ background: {card}; color: {main}; border: 1px solid {line}; padding: 3px 10px; }}
+QPushButton#lock:checked {{ background: {main}; color: {on}; border-color: {main}; }}
 QPushButton#choice {{ background: {card}; color: {ink}; border: 1.5px solid {main}; border-radius: 9px; padding: 9px 12px; }}
 QPushButton#choice:hover, QPushButton#choice:focus {{ background: {bg}; border: 2px solid {main}; }}
 QLabel#toast {{ background: {ink}; color: {bg}; border-radius: 9px; padding: 10px 14px; }}

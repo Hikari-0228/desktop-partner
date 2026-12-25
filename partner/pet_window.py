@@ -209,7 +209,7 @@ class PetWindow(QWidget):
         """遇到某個情況時的反應：依照設定換表情、做動作。"""
         if self.live:
             self.live.show(*self._choices(situation), seconds)
-        elif situation not in ("thinking", "refuse") and not situation.startswith("drag"):
+        elif situation not in ("thinking", "refuse", "angry") and not situation.startswith("drag"):
             self.hop = 20
 
     def show_face(self, face: str, seconds: float = 8) -> None:
@@ -462,10 +462,8 @@ class PetWindow(QWidget):
         teased = len(self.clicks) >= TEASED
         if teased:
             self.clicks = []
-        reaction = Reaction()
-        if self.place in ("head", "hand"):
-            reaction = self.bond.touched(self.place, now)
-            self.bonded.emit()
+        reaction = self.bond.touched(self.place, now)
+        self.bonded.emit()
 
         if reaction.line:
             self.feel(reaction.feel)
