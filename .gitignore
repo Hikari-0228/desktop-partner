@@ -14,3 +14,13 @@ __pycache__/
 *.userdata3.json
 /models/
 /outfits/
+
+# 模型的貼圖、原始檔和壓縮檔
+*.png
+!/partner/assets/*.png
+*.cmo3
+*.can3
+*.vtube.json
+*.zip
+*.7z
+*.rar
