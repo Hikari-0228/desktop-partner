@@ -19,7 +19,10 @@ BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
 BUBBLE = 120  # 上方留給對話泡泡的高度
 FPS = 30
 HOLD = 300  # 右鍵按住多久（毫秒）才算摸頭，比這短就是打開選單
-MIN_SCALE, MAX_SCALE = 0.4, 2.5  # 桌寵最小和最大的倍率
+MIN_SCALE, MAX_SCALE = 0.2, 4.0  # 桌寵最小和最大的倍率
+SCALE_STEP = 1.2  # 大小每變化 20%，就說一句話
+MIN_WIDTH = 240  # 桌寵縮得再小，視窗也要放得下對話泡泡
+SHARPEST = 1100  # Live2D 最多畫到這麼寬（像素），再大就用放大的，才不會太耗效能
 TEASED = 6  # 半分鐘內被點這麼多下，就會開始抱怨
 
 
@@ -62,7 +65,9 @@ class PetWindow(QWidget):
         self.heart_count = 0
         self.hearts = Hearts()
         self.pet_talk = 0.0  # 下一次可以說話的時間
-        self.scale_said, self.scale_talk = "", 0.0  # 縮放時上一次的反應，以及下一次可以說話的時間
+        self.said_scale = settings.scale  # 上次因為縮放而說話時的大小
+        self.lowered = 0  # 太高時，為了讓頭留在螢幕裡而往下移了多少
+        self.pushes = 0  # 已經到極限後，又多轉了幾格
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAcceptDrops(True)
@@ -89,14 +94,17 @@ class PetWindow(QWidget):
             self.show()
 
     def apply_size(self) -> None:
-        body = BODY * self.settings.scale
-        self.resize(body.width(), body.height() + BUBBLE)
+        body = self._body()
+        # 桌寵很小時，下方多留一點位置，倒數標籤才不會把它整個蓋住
+        below = 70 if self.settings.scale < 0.6 else 0
+        self.resize(max(MIN_WIDTH, round(body.width())), round(body.bottom()) + below)
         if self.live:
             self.live.resize(self._pixels())
 
     def _pixels(self) -> QSize:
         """螢幕縮放 150% 時，要用 1.5 倍的像素畫才不會模糊。"""
-        return self._body().size().toSize() * self.devicePixelRatioF()
+        size = self._body().size()
+        return (size * min(self.devicePixelRatioF(), SHARPEST / size.width())).toSize()
 
     def _restore_position(self) -> None:
         screen = QGuiApplication.primaryScreen().availableGeometry()
@@ -106,32 +114,42 @@ class PetWindow(QWidget):
             x = screen.right() - self.width() - 40
             y = screen.bottom() - self.height()
         self.move(x, y)
+        # 上次關閉時如果是巨大的狀態，腳可能在螢幕外；記下來，縮小時才會回到螢幕裡
+        if self.settings.scale > 1:
+            self.lowered = max(0, round(y + self._body().bottom()) - screen.bottom())
 
     def set_scale(self, scale: float) -> None:
-        feet = self.geometry().bottomLeft().y()
-        center = self.geometry().center().x()
-        before = self.settings.scale
+        feet = self.y() + self._body().bottom() - self.lowered
+        center = self.x() + self._body().center().x()
         self.settings.scale = round(min(MAX_SCALE, max(MIN_SCALE, scale)), 2)
         self.apply_size()
-        self.move(center - self.width() // 2, feet - self.height() + 1)  # 腳底位置不變
+        body = self._body()
+        top = round(feet - body.bottom())  # 腳底位置不變
+        # 比螢幕還高時，寧可讓腳超出下緣，也要看得到臉；縮小之後會回到原來的位置
+        self.lowered = max(0, self.screen().availableGeometry().top() - top) if self.settings.scale > 1 else 0
+        self.move(round(center - body.center().x()), top + self.lowered)
         self._remember()
-        self._feel_scale(before, scale)
+        self._feel_scale()
 
-    def _feel_scale(self, before: float, wanted: float) -> None:
-        """放大或縮小時的反應。滾輪一次會轉好幾格，所以同一種反應隔幾秒才再說一次。"""
-        if wanted > MAX_SCALE:
-            key = "biggest"
-        elif wanted < MIN_SCALE:
-            key = "smallest"
-        elif self.settings.scale == before:
-            return
+    def _feel_scale(self) -> None:
+        """放大或縮小時的反應，看的是「和上次說話時相比，大小差了多少」。"""
+        scale = self.settings.scale
+        if scale in (MIN_SCALE, MAX_SCALE):
+            self.pushes += 1
+            if self.pushes % 5 != 1:  # 到了極限還一直轉，每多轉 5 格才再抱怨一次
+                return
+            key = "biggest" if scale == MAX_SCALE else "smallest"
         else:
-            key = "bigger" if self.settings.scale > before else "smaller"
-        now = time.monotonic()
-        if key == self.scale_said and now < self.scale_talk:
-            return
-        self.scale_said, self.scale_talk = key, now + 4
-        self.feel("bigger" if key in ("bigger", "biggest") else "smaller")
+            self.pushes = 0
+            change = scale / self.said_scale
+            if 1 / SCALE_STEP < change < SCALE_STEP:
+                return  # 差別還不明顯
+            if change > 1:
+                key = "huge" if scale >= 2 else "bigger"
+            else:
+                key = "tiny" if scale <= 0.5 else "smaller"
+        self.said_scale = scale
+        self.feel("bigger" if key in ("bigger", "huge", "biggest") else "smaller")
         self.say(self.talker.line(key))
 
     def _remember(self) -> None:
@@ -146,7 +164,8 @@ class PetWindow(QWidget):
         if model_file:
             from .live2d_view import Live2DView
 
-            self.live = Live2DView(model_file, self._pixels())
+            self.live = Live2DView(model_file, QSize(450, 630))  # 先用固定大小載入，臉才找得準
+            self.live.resize(self._pixels())
             self.live.wear(self.look.outfit)
             self.look.fill_defaults(self.live.faces, list(self.live.moves))
             self.refresh_base()
@@ -213,7 +232,9 @@ class PetWindow(QWidget):
 
     # ---------- 動畫 ----------
     def _body(self) -> QRectF:
-        return QRectF(0, BUBBLE, self.width(), self.height() - BUBBLE)
+        """角色在視窗裡的範圍：水平置中，上面是對話泡泡的位置。"""
+        size = BODY * self.settings.scale
+        return QRectF((max(MIN_WIDTH, size.width()) - size.width()) / 2, BUBBLE, size.width(), size.height())
 
     def _next_frame(self) -> None:
         if not self.isVisible():
@@ -223,14 +244,14 @@ class PetWindow(QWidget):
         if self.confetti and not self.hop:
             self.hop = 20  # 提醒中會一直跳，直到有人理它
         mouse = QPointF(self.mapFromGlobal(QCursor.pos()))
-        face = QPointF(self.width() / 2, BUBBLE + (self.height() - BUBBLE) / 4)
+        face = QPointF(self.width() / 2, BUBBLE + self._body().height() / 4)
         self.gaze = QPointF(
             max(-1, min(1, (mouse.x() - face.x()) / 500)),
             max(-1, min(1, (mouse.y() - face.y()) / 500)),
         )
         if self.live:
-            ratio = self.devicePixelRatioF()
             body = self._body()
+            ratio = self._pixels().width() / body.width()
             center = QPointF(body.width() / 2, body.height() / 2)
             self.live.look_at(
                 (center.x() + self.gaze.x() * center.x()) * ratio,
@@ -297,6 +318,8 @@ class PetWindow(QWidget):
         if self.petting:  # 往上讓開，才不會蓋住小手
             _, head, unit = self._head()
             top = max(2, min(top, head - unit * 1.5 - height - 14))
+        # 桌寵比螢幕還高時，泡泡要往下移到看得見的地方
+        top = max(top, self.screen().availableGeometry().top() - self.y() + 4)
         box = QRectF((self.width() - width) / 2 - 12, top, width + 24, height + 14)
         painter.setPen(QPen(QColor("#2f6f63"), 1.5))
         painter.setBrush(QColor("white"))
@@ -363,6 +386,7 @@ class PetWindow(QWidget):
             return
         self.press = None
         if self.dragging:
+            self.lowered = 0  # 使用者自己選了新位置
             self._remember()
             if self.drag_level == "drag_hard":
                 self.say(self.talker.line("dizzy"))
@@ -457,7 +481,8 @@ class PetWindow(QWidget):
         painter.restore()
 
     def wheelEvent(self, event) -> None:
-        self.set_scale(self.settings.scale + (0.05 if event.angleDelta().y() > 0 else -0.05))
+        # 用乘的而不是用加的，不管現在多大，每一格的變化感覺都一樣
+        self.set_scale(self.settings.scale * (1.06 if event.angleDelta().y() > 0 else 1 / 1.06))
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():

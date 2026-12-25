@@ -136,12 +136,30 @@ def test_right_click_opens_menu_but_holding_pets(app):
 
 def test_changing_size_talks(app):
     pet = app.pet
-    for scale, key in ((1.1, "bigger"), (0.9, "smaller"), (3, "biggest"), (0.1, "smallest")):
+    pet.set_scale(1.1)
+    assert pet.bubble == ""  # 只變一點點，不說話
+    steps = ((1.3, "bigger"), (2.2, "huge"), (9, "biggest"), (1.0, "smaller"), (0.4, "tiny"), (0.01, "smallest"))
+    feet = pet.y() + pet._body().bottom() - pet.lowered
+    for scale, key in steps:
         pet.set_scale(scale)
         assert pet.bubble in LINES[key]
+        assert abs(pet.y() - pet.lowered + pet._body().bottom() - feet) <= len(steps)  # 腳底留在原地
+        assert pet.y() >= pet.screen().availableGeometry().top() or scale <= 1  # 再大也看得到臉
+        pet.grab()
     said = pet.bubble
-    pet.set_scale(0.1)  # 馬上再轉一格，不會一直換句子
+    pet.set_scale(0.01)  # 到極限後再轉一格，不會馬上又換句子
     assert pet.bubble == said
+
+
+def test_giant_pet_returns_to_screen_after_restart(qt, tmp_path):
+    store = Store(tmp_path)
+    store.settings.scale, store.settings.x, store.settings.y = 4.0, 0, 0
+    app = PartnerApp(store)
+    app.pet.set_scale(1)
+    assert app.pet.y() + app.pet._body().bottom() <= app.pet.screen().availableGeometry().bottom() + 1
+    app.shutdown()
+    app.pet.close()
+    app.tray.hide()
 
 
 def test_dragging_hard(app):

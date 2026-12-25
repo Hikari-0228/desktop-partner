@@ -35,7 +35,7 @@ class SettingsTab(QScrollArea):
     def _pet_form(self) -> QFormLayout:
         self.name = QLineEdit(self.settings.name, maxLength=30)
         self.name.editingFinished.connect(self._save_name)
-        self.scale = QSlider(Qt.Orientation.Horizontal, minimum=40, maximum=250)
+        self.scale = QSlider(Qt.Orientation.Horizontal, minimum=20, maximum=400)
         self.scale.valueChanged.connect(lambda value: self.app.pet.set_scale(value / 100))
         self.on_top = QCheckBox("永遠在最上層")
         self.on_top.clicked.connect(self.app.set_on_top)
