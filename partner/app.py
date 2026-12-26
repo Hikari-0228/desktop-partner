@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from . import models, schedule, worker
 from .affection import TIMER, Bond
 from .alert import SNOOZE, Alerter
+from .game_window import GameWindow
 from .lines import LEVEL_UP
 from .looks import Look
 from .panel import TABS, Panel
@@ -49,6 +50,9 @@ class PartnerApp(QObject):
 
         self.pet.badge_clicked.connect(lambda: self.open_panel("timer" if self.store.timers else "todo"))
 
+        self.games = GameWindow(self)
+        self.pet.games_requested.connect(self.games.open_menu)
+        self.pet.hidden.connect(self.games.close_game)  # 桌寵不見了，遊戲也一起收起來
         self.pet.bar_clicked.connect(lambda: self.open_panel("affection"))
         self.pet.marker_clicked.connect(self._listen)
         self.pet.bonded.connect(self.affection_changed)
@@ -88,6 +92,7 @@ class PartnerApp(QObject):
     def load_model(self) -> None:
         self.pet.look = self.store.look
         self._bind_affection()
+        self.games.close_game()
         try:
             self.pet.use_model(self.model_file())
         except Exception as error:  # 模型壞掉或顯示卡不支援
@@ -139,6 +144,13 @@ class PartnerApp(QObject):
         self.store.affection.add(points)
         self.affection_changed()
 
+    def reward_game(self, points: int) -> bool:
+        """贏了小遊戲加好感度；已經滿分或最高級時不會變，回傳 False。"""
+        affection = self.store.affection
+        before = affection.level, affection.points
+        self.earn(points)
+        return (affection.level, affection.points) != before
+
     def _listen(self) -> None:
         """點了「有話想說」。"""
         self.open_panel("affection")
@@ -161,7 +173,7 @@ class PartnerApp(QObject):
     def _accompany(self, now: datetime) -> None:
         """每天第一次見面、紀念日，以及主動搭話。都只有對話泡泡，沒有聲音。"""
         pet, affection = self.pet, self.store.affection
-        busy = pet.bubble or pet.petting or pet.press or self.alerter.active or self.panel.chat.worker
+        busy = pet.bubble or pet.petting or pet.press or self.alerter.active or self.games.state or self.panel.chat.worker
         if not pet.isVisible() or busy:
             return
         if affection.meet(now.date()):
@@ -238,6 +250,7 @@ class PartnerApp(QObject):
     def _alarm_ended(self) -> None:
         self.pet.set_alarm(False)
         self.pet.say("")
+        self.games.resume()
 
     def _snooze(self, names: list[str]) -> None:
         for name in names:
@@ -257,6 +270,7 @@ class PartnerApp(QObject):
         self.data_changed()
         if self.in_story:  # 桌寵藏起來了，所以卡片改放在面板旁邊
             return self.alerter.alert([(title, body) for _, title, body in due], self.panel)
+        self.games.pause()
         self.show_pet()
         self.pet.feel(due[0][0], 12)  # 第一個值是種類：timer、todo 或 event，和情況的代號一樣
         self.pet.set_alarm(True)
@@ -340,6 +354,7 @@ class PartnerApp(QObject):
 
     def shutdown(self) -> None:
         self.clock.stop()
+        self.games.close_game()
         self.alerter.dismiss()
         self.pet.frame_timer.stop()
         worker.wait_all()

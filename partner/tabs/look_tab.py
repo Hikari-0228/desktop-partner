@@ -101,6 +101,7 @@ class LookTab(QScrollArea):
             self.choose_model("")
             self.app.store.looks.pop(character.name, None)
             self.app.store.affections.pop(character.name, None)
+            self.app.store.records.pop(character.name, None)
             shutil.rmtree(character, ignore_errors=True)
             shutil.rmtree(models.outfits_folder(character), ignore_errors=True)
             self.app.data_changed()

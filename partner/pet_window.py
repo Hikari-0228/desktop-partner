@@ -19,6 +19,7 @@ from .touch import Strength, place_on_cat
 BODY = QSize(300, 420)  # 角色在 100% 大小時的寬高
 BUBBLE = 120  # 上方留給對話泡泡的高度
 FPS = 30
+HOLD_GAMES = 500  # 左鍵按住不動多久（毫秒）會彈出小遊戲
 HOLD = 300  # 右鍵按住多久（毫秒）才算摸頭，比這短就是打開選單
 MIN_SCALE, MAX_SCALE = 0.2, 4.0  # 桌寵最小和最大的倍率
 SCALE_STEP = 1.2  # 大小每變化 20%，就說一句話
@@ -38,6 +39,8 @@ class PetWindow(QWidget):
     bar_clicked = Signal()  # 好感度條
     marker_clicked = Signal()  # 「有話想說」的標記
     bonded = Signal()  # 互動之後，好感度可能有變化
+    games_requested = Signal()  # 左鍵按住不動
+    hidden = Signal()
     alarm_clicked = Signal()  # 提醒中被點了一下，代表使用者看到了
 
     def __init__(self, settings):
@@ -89,6 +92,7 @@ class PetWindow(QWidget):
         self.bubble_timer = QTimer(self, singleShot=True, timeout=lambda: self.say(""))
         self.click_timer = QTimer(self, singleShot=True, interval=260, timeout=self._clicked)
         self.hold_timer = QTimer(self, singleShot=True, interval=HOLD, timeout=self._start_petting)
+        self.games_timer = QTimer(self, singleShot=True, interval=HOLD_GAMES, timeout=self._held)
         self.frame_timer = QTimer(self, interval=1000 // FPS, timeout=self._next_frame)
         self.frame_timer.start()
 
@@ -235,6 +239,8 @@ class PetWindow(QWidget):
 
     def hideEvent(self, _event) -> None:
         self._stop_petting()
+        self.games_timer.stop()
+        self.hidden.emit()
         self.frame_timer.stop()  # 看不見就不必畫，省下效能
         if self.aura:
             self.aura.hide()
@@ -384,6 +390,8 @@ class PetWindow(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and not self.petting:
             self.press = (event.globalPosition().toPoint(), self.pos())
             self.dragging = False
+            if not self.confetti:  # 有提醒時，按下去是要關掉提醒
+                self.games_timer.start()
         elif event.button() == Qt.MouseButton.RightButton and not self.press:
             self.hand_x = event.position().x()
             self.hold_timer.start()
@@ -398,11 +406,18 @@ class PetWindow(QWidget):
         moved = event.globalPosition().toPoint() - start
         if self.dragging or moved.manhattanLength() > 5:  # 手抖一點點不算拖曳
             if not self.dragging:
+                self.games_timer.stop()  # 動了就是要搬家，不是要玩遊戲
                 self.strength = Strength()
                 self.drag_level = ""
             self.dragging = True
             self._feel_strength(event.globalPosition())
             self.move(origin + moved)
+
+    def _held(self) -> None:
+        """左鍵按住不動。清掉 press，等一下放開時才不會又算成點一下。"""
+        if self.press and not self.dragging:
+            self.press = None
+            self.games_requested.emit()
 
     def _feel_strength(self, mouse: QPointF) -> None:
         """依照拖曳的力道反應。只在變得更用力時才換，不然會一直改口。"""
@@ -432,6 +447,7 @@ class PetWindow(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or not self.press:
             return
         self.press = None
+        self.games_timer.stop()
         if self.dragging:
             self.lowered = 0  # 使用者自己選了新位置
             self._remember()

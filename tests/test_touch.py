@@ -45,6 +45,7 @@ def test_cat():
 
 
 def test_every_place_has_lines_and_a_face_setting():
+    assert {"game_win", "game_lose"} <= set(SITUATIONS)
     for key in (*SENSITIVE, "angry"):
         assert key in LINES or key in SITUATIONS
     for key in ("head", "face", "hand", "shoulder", "body", "leg", "click", "teased", "drag_soft", "drag", "drag_hard", "bigger", "smaller"):

@@ -44,6 +44,7 @@ class Store:
         self.chat: list[dict] = []
         self.looks: dict[str, Look] = {}  # 角色名稱 → 表情與衣裝
         self.affections: dict[str, Affection] = {}  # 角色名稱 → 好感度
+        self.records: dict[str, dict[str, int]] = {}  # 角色名稱 → {遊戲: 最高分}
         self.stages: dict[str, int] = {}  # 劇情代號 → 分類
         self.models_folder.mkdir(parents=True, exist_ok=True)
         self._load()
@@ -63,12 +64,14 @@ class Store:
             looks = {name: _read_look(look) for name, look in data.get("looks", {}).items()}
             affections = {name: Affection(**a) for name, a in data.get("affections", {}).items()}
             stages = data.get("stages", {})
+            records = data.get("records", {})
         except (ValueError, KeyError, TypeError, AttributeError):
             # 檔案壞了就改名留著，不直接覆蓋掉使用者的資料
             self.file.replace(self.file.with_name(f"data.broken-{datetime.now():%Y%m%d%H%M%S}.json"))
             return
         self.settings, self.items, self.timers, self.chat = settings, items, timers, chat
         self.looks, self.affections, self.stages = looks, affections, stages
+        self.records = records
 
     @property
     def look(self) -> Look:
@@ -80,6 +83,14 @@ class Store:
         """目前角色的好感度。換衣服還是同一個角色，所以不受影響。"""
         return self.affections.setdefault(self.settings.model, Affection())
 
+    def new_record(self, game: str, score: int) -> bool:
+        """記下目前角色的最高分，並回傳是不是破紀錄。"""
+        records = self.records.setdefault(self.settings.model, {})
+        if score <= records.get(game, 0):
+            return False
+        records[game] = score
+        return True
+
     def save(self) -> None:
         data = {
             "settings": asdict(self.settings),
@@ -89,6 +100,7 @@ class Store:
             "looks": {name: asdict(look) for name, look in self.looks.items()},
             "affections": {name: asdict(a) for name, a in self.affections.items()},
             "stages": self.stages,
+            "records": self.records,
         }
         # 先寫到暫存檔再換名，就算寫到一半斷電，原本的檔案也還在
         temp = self.file.with_suffix(".tmp")

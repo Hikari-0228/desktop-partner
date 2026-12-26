@@ -144,7 +144,7 @@ def test_affection_is_saved_for_each_character(tmp_path):
 def test_every_level_can_say_every_line():
     talker = Talker()
     talker.you = "阿佑"
-    always = [*SENSITIVE, "shoulder", "bigger", "smaller", "huge", "tiny", "biggest", "smallest", "head", "face", "hand", "click", "teased", "petting", "petting_end", "drag_hard", "dizzy"]
+    always = [*SENSITIVE, "game_win", "game_lose", "rps_win", "rps_lose", "rps_draw", "shoulder", "bigger", "smaller", "huge", "tiny", "biggest", "smallest", "head", "face", "hand", "click", "teased", "petting", "petting_end", "drag_hard", "dizzy"]
     needed = {1: ["refuse_head", "refuse_hand"], 2: ["refuse_head", "refuse_hand"], 3: ["hand_weird", "drag_fun", "chat"]}
     needed[4] = needed[5] = ["drag_fun", "chat", "ask_pet", "pet_thanks"]
     for level in LEVEL_LINES:

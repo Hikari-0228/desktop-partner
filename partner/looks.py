@@ -36,6 +36,8 @@ SITUATIONS = {
     "angry": Situation("敏感的地方被碰，很生氣", ("anger", "angry", "shout", "disappoint")),
     "ask": Situation("害羞、撒嬌", ("shy", "smile", "joy")),
     "fun": Situation("玩得很開心", ("joy", "happy", "smile")),
+    "game_win": Situation("你玩小遊戲贏了", ("joy", "happy", "doya", "smile")),
+    "game_lose": Situation("你玩小遊戲輸了", ("shy", "smile", "sad")),
     "drag_soft": Situation("被輕輕移動", ("smile", "shy")),
     "drag": Situation("被拖著走", ("surprise", "shy")),
     "drag_hard": Situation("被用力甩", ("shout", "cry", "anger", "sad", "surprise")),

@@ -398,6 +398,135 @@ def test_import_dialog(app):
     assert "看海" in prompt.prompt.toPlainText()
 
 
+def _hold(app):
+    """在桌寵身上按住左鍵不動，直到選單出現。"""
+    spot = app.pet._body().center().toPoint()
+    QTest.mousePress(app.pet, Qt.MouseButton.LeftButton, pos=spot)
+    wait_until(lambda: app.games.state == "menu")
+    QTest.mouseRelease(app.pet, Qt.MouseButton.LeftButton, pos=spot)
+
+
+def _press(games, point):
+    QTest.mouseClick(games, Qt.MouseButton.LeftButton, pos=point.toPoint())
+
+
+def test_holding_opens_games_but_dragging_does_not(app):
+    pet, games = app.pet, app.games
+    app.panel.hide()
+    pet.say("")
+    _hold(app)
+    QTest.qWait(300)
+    assert not pet.click_timer.isActive() and pet.bubble == ""  # 放開時不算點一下
+    assert len(games.spots) == 4 and all(games.rect().contains(s.box.toAlignedRect()) for s in games.spots)
+    QTest.keyClick(games, Qt.Key.Key_Escape)
+    assert games.state == "" and not games.isVisible()
+
+    spot = pet._body().center().toPoint()
+    QTest.mousePress(pet, Qt.MouseButton.LeftButton, pos=spot)
+    pet.mouseMoveEvent(_move(pet, spot + QPoint(-30, 0)))
+    QTest.qWait(600)
+    assert games.state == ""  # 有移動就是拖曳
+    QTest.mouseRelease(pet, Qt.MouseButton.LeftButton, pos=spot)
+
+
+def test_menu_closes_on_empty_click_and_timeout(app):
+    games = app.games
+    games.open_menu()
+    from PySide6.QtCore import QPointF
+
+    _press(games, QPointF(3, 3))
+    assert games.state == ""
+    games.open_menu()
+    games.since -= 9
+    games._tick()
+    assert games.state == ""
+
+
+def test_rps(app):
+    games = app.games
+    points = app.store.affection.points
+    games.open_menu()
+    _press(games, games.spots[0].box.center())
+    assert games.state == "play" and len(games.spots) == 3
+    for _ in range(12):
+        _press(games, games.spots[1].box.center())
+        assert app.pet.bubble in LINES[f"rps_{games.scene.game.result}"]
+    games.grab()
+    assert app.store.affection.points == points  # 猜拳不加分
+    games.close_game()
+
+
+def test_snacks_scores_and_returns_home(app):
+    games, home = app.games, app.pet.pos()
+    app.store.affection.met = datetime.now().date().isoformat()
+    points = app.store.affection.points
+    games.play("snacks")
+    for _ in range(30):
+        games.scene.game.tick(0.05, 0)
+    games.scene.tick(0.05)
+    assert app.pet.pos() != home
+    games.grab()
+    games.scene.game.score, games.scene.game.left = 12, 0.01
+    games.scene.tick(0.05)
+    assert games.state == "result" and app.pet.pos() == home
+    assert app.store.affection.points == points + 1 and app.pet.bubble in LINES["game_win"]
+    assert Store(app.store.folder).records[""]["snacks"] == 12
+    games.grab()
+    _press(games, games.spots[0].box.center())  # 再玩一次
+    assert games.state == "play" and games.scene.game.score == 0
+    games.close_game()  # 中途離開不計分，也回到原位
+    assert app.pet.pos() == home and app.store.affection.points == points + 1
+
+
+def test_bubbles_and_memory(app):
+    from PySide6.QtCore import QPointF
+
+    games = app.games
+    games.play("bubbles")
+    games.scene.game._blow()
+    b = games.scene.game.items[0]
+    _press(games, QPointF(b.x, b.y))
+    assert games.scene.game.score == 1
+    games.grab()
+
+    games.play("memory")
+    memory = games.scene.game
+    memory.clock = 99
+    for number in list(memory.order):
+        _press(games, games.scene.circles[number].box.center())
+    assert memory.score == 1 and memory.showing
+    memory.clock = 99
+    games.grab()
+    _press(games, games.scene.circles[(memory.order[0] + 1) % 6].box.center())
+    assert games.state == "result" and app.pet.bubble in LINES["game_lose"]
+
+
+def test_reminder_pauses_the_game(app):
+    from PySide6.QtCore import QPointF
+
+    games = app.games
+    games.play("bubbles")
+    app.store.items.append(Item("喝水", at=datetime.now()))
+    app.check_reminders()
+    assert games.state == "paused" and not games.isVisible() and app.alerter.card.isVisible()
+    left = games.scene.game.left
+    app.alerter.dismiss()
+    QTest.qWait(60)
+    assert games.isVisible() and games.scene.game.left == left  # 等使用者點一下才繼續
+    games.grab()
+    _press(games, QPointF(20, 100))
+    QTest.qWait(60)
+    assert games.state == "play" and games.scene.game.left < left
+    games.pause()
+    games.resume()
+    games.grab()
+    _press(games, games._exit_box().center())  # 暫停時也能直接離開
+    assert games.state == ""
+    games.play("rps")
+    app.pet.hide()
+    assert games.state == ""
+
+
 def test_pdf_tab(app, tmp_path):
     (tmp_path / "a.txt").write_text("hi")
     app.open_pdf([str(tmp_path / "a.txt")])
