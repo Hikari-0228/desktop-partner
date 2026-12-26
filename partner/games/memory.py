@@ -1,10 +1,11 @@
 """記憶順序：圈圈依序亮起，照順序點回來。"""
 
+import math
 import random
 
 FIRST = 3  # 第一關要記幾個
-LIT, DARK = 0.55, 0.2  # 每個亮幾秒、中間暗幾秒
-PAUSE = 0.9  # 過關之後，隔多久開始下一關
+LIT, DARK = 0.65, 0.25  # 每個亮幾秒、中間暗幾秒
+COUNTDOWN = 3  # 每一關開始前倒數幾秒
 
 
 class Memory:
@@ -26,12 +27,22 @@ class Memory:
             if not self.order or choice != self.order[-1]:  # 連續兩次一樣會看不出來
                 self.order.append(choice)
         self.typed = 0
-        self.clock = -PAUSE
+        self.clock = -float(COUNTDOWN)
+
+    @property
+    def countdown(self) -> int:
+        """倒數的數字；開始亮燈之後是 0。"""
+        return max(0, math.ceil(-self.clock))
 
     @property
     def showing(self) -> bool:
         """正在示範，還不能點。"""
-        return self.clock < len(self.order) * (LIT + DARK)
+        return self.clock < self.length
+
+    @property
+    def length(self) -> float:
+        """整段示範要幾秒。"""
+        return len(self.order) * (LIT + DARK)
 
     @property
     def lit(self) -> int | None:

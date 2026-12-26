@@ -216,6 +216,12 @@ class PetWindow(QWidget):
         elif situation not in ("thinking", "refuse", "angry") and not situation.startswith("drag"):
             self.hop = 20
 
+    def react_quickly(self, situation: str, seconds: float = 1.2) -> None:
+        """小小的反應：跳一下、換個表情，但不做整套動作，連續發生時才不會一直重來。"""
+        self.hop = 10
+        if self.live:
+            self.live.show(self._choices(situation)[0], "", seconds)
+
     def show_face(self, face: str, seconds: float = 8) -> None:
         """直接指定表情，用在預覽和 AI 挑選表情時。"""
         if self.live and face in self.live.faces:

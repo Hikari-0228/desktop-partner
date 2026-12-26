@@ -67,6 +67,9 @@ def test_bubbles():
 def test_memory_gets_longer_until_a_mistake():
     game = Memory(6, random.Random(3))
     assert game.press(0) is None  # 示範中不能點
+    assert game.countdown == 3
+    game.tick(2.5)
+    assert game.countdown == 1 and game.lit is None
     for passed in range(5):
         assert len(game.order) == 3 + passed and game.score == passed
         lit = []

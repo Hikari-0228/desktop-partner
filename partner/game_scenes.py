@@ -5,14 +5,16 @@
 """
 
 import math
+import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QRadialGradient
 
 from .games.bubbles import Bubbles
-from .games.memory import Memory
-from .games.rps import BEATS, RockPaperScissors
+from .games.memory import COUNTDOWN, Memory
+from .games.rps import RockPaperScissors
 from .games.snacks import BAD, Snacks
+from .pop import pop_size
 
 
 class Scene:
@@ -37,16 +39,30 @@ class RpsScene(Scene):
     def __init__(self, window):
         super().__init__(window)
         self.game = RockPaperScissors()
-        points = window.ring(len(BEATS), self.SIZE)
-        window.cover(window.around(points, self.SIZE))
+        # 全部排在腳下：[你出的] 剪刀 石頭 布 [她出的]，這樣什麼都不會擋到角色
+        body, screen, step = window.body(), QRectF(window.screen_box), self.SIZE + 10
+        need = self.SIZE + 34
+        # 腳下位置不夠（例如站在工作列上）時，先請她往上站一點，結束後會回到原位
+        lift = min(max(0, body.bottom() + need - screen.bottom()), max(0, body.top() - screen.top()))
+        self.pet.move(self.pet.x(), round(self.pet.y() - lift))
+        body = window.body()
+        half = step * 2.5
+        x = min(screen.right() - half, max(screen.left() + half, body.center().x()))  # 靠邊時整排往內移
+        y = min(body.bottom() + need / 2, screen.bottom() - need / 2)
+        row = [QPointF(x + step * i, y) for i in (-2, -1, 0, 1, 2)]
+        window.cover(body.united(QRectF(x - half, y - need / 2, half * 2, need)).adjusted(-14, -112, 14, 0))
+        self.places, points = [window.local(row[0]), window.local(row[-1])], row[1:4]
+        self.shown = 0.0  # 什麼時候揭曉的
         window.spots = [
             window.circle(window.local(p), self.SIZE, lambda hand=hand: self.play(hand), icon=hand)
             for p, hand in zip(points, ("scissors", "rock", "paper"))
         ]
+        window.pop_out(window.spots)
 
     def play(self, hand: str) -> None:
         result = self.game.play(hand)
         self.window.hint_until = 0
+        self.shown = time.monotonic()
         self.window.react(f"rps_{result}", self.FEELS[result])
         if self.window.app.store.new_record("rps", self.game.streak):
             self.window.app.store.save()
@@ -58,12 +74,13 @@ class RpsScene(Scene):
     def paint(self, painter: QPainter) -> None:
         if not self.game.result:
             return
-        # 兩隻手並排放在她身體前面，同時揭曉
-        body = self.window.body()
-        middle = self.window.local(body.center()) + QPointF(0, min(78, body.height() * 0.18))  # 往下一點，不擋臉
-        size = 76
+        # 你出的放在按鈕左邊，她出的放在右邊，同時彈出來揭曉
+        size, scale = 76, pop_size(time.monotonic() - self.shown)
         for side, name, hand in ((-1, "你", self.game.mine), (1, "她", self.game.hers)):
-            center = middle + QPointF(side * 46, 0)
+            painter.save()
+            painter.translate(self.places[0 if side == -1 else 1] - QPointF(0, 9))
+            painter.scale(scale, scale)
+            center = QPointF(0, 0)
             won = self.game.result == ("win" if side == -1 else "lose")
             painter.setPen(QPen(QColor("#f2b134" if won else "#9fb0ab"), 5 if won else 2))
             painter.setBrush(QColor("white"))
@@ -72,6 +89,7 @@ class RpsScene(Scene):
             painter.setPen(QColor("#1d2b28"))
             painter.setFont(self.window.font_of(9, bold=True))
             painter.drawText(QRectF(center.x() - size / 2, center.y() + size / 2 - 6, size, 20), Qt.AlignmentFlag.AlignCenter, name)
+            painter.restore()
 
 
 class SnacksScene(Scene):
@@ -91,10 +109,18 @@ class SnacksScene(Scene):
         catch = max(head - top + unit * 0.4, self.TOP + 120)  # 頭頂太靠近螢幕上緣時，至少留一段掉落的距離
         self.game = Snacks(window.width(), self.TOP, catch, max(34, unit * 2.8))
         self.game.x = pet.x() + self.middle - window.x()  # 從她現在站的地方開始
+        self.unit = unit
+        self.mouth = catch + unit * 2.2  # 點心被吃進去的高度
+        self.bites: list[list] = []  # 剛接到的東西：[種類, 從接到算起的時間]
 
     def tick(self, seconds: float) -> None:
-        self.game.tick(seconds, QCursor.pos().x() - self.window.x())
-        self.pet.move(round(self.window.x() + self.game.x - self.middle), self.pet.y())
+        self.bites = [[kind, age + seconds] for kind, age in self.bites if age < 0.8]
+        for kind in self.game.tick(seconds, QCursor.pos().x() - self.window.x()):
+            self.bites.append([kind, 0.0])
+            self.pet.react_quickly("game_lose" if kind == BAD else "game_win")
+        # 接到壞掉的，身體會左右抖一下
+        shake = sum(math.sin(age * 60) * 9 * (1 - age / 0.4) for kind, age in self.bites if kind == BAD and age < 0.4)
+        self.pet.move(round(self.window.x() + self.game.x - self.middle + shake), self.pet.y())
         if self.game.over:
             self.window.finish(self.game.score)
 
@@ -111,6 +137,42 @@ class SnacksScene(Scene):
             painter.drawEllipse(QPointF(0, 0), 25, 25)
             self.window.icon(painter, item.kind, QPointF(0, 0), 38 if item.kind != BAD else 36)
             painter.restore()
+        for kind, age in self.bites:
+            self._paint_bite(painter, kind, age)
+
+    def _paint_bite(self, painter: QPainter, kind: str, age: float) -> None:
+        """接到時的效果：點心縮進嘴裡、往外散開的光芒，還有往上飄的分數。"""
+        bad, x, top = kind == BAD, self.game.x, self.game.catch_y
+        color = "#7a5aa6" if bad else "#f2a01e"
+        if age < 0.18:
+            t = age / 0.18
+            self.window.icon(painter, kind, QPointF(x, top + (self.mouth - top) * t), 44 * (1 - t * 0.8))
+        if age < 0.45:
+            t = age / 0.45
+            painter.save()
+            painter.setOpacity(1 - t * t)  # 最後才快速變淡
+            painter.translate(x, top)
+            near = 30 + 46 * (1 - (1 - t) ** 2)  # 一開始散得快，後面慢下來
+            for i in range(8):
+                painter.save()
+                painter.rotate(i * 45)
+                painter.translate(near, 0)
+                if bad:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(color))
+                    painter.drawEllipse(QPointF(0, 0), 8, 8)
+                else:
+                    self.window.icon(painter, "star", QPointF(0, 0), 26)
+                painter.restore()
+            painter.setPen(QPen(QColor(color), 6 * (1 - t) + 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0, 0), near - 20, near - 20)
+            painter.restore()
+        painter.save()
+        painter.setOpacity(min(1, (0.8 - age) / 0.3))
+        spot = QPointF(min(self.window.width() - 34, x + max(56, self.unit * 2.6)), max(70, top - 10 - age * 60))
+        self.window.big_text(painter, spot, "−1" if bad else "+1", 26, color, pop_size(age * 1.6))
+        painter.restore()
 
 
 class BubblesScene(Scene):
@@ -161,16 +223,25 @@ class BubblesScene(Scene):
 
 class MemoryScene(Scene):
     SIZE = 72
-    # 每個圈圈的圖案和亮起的顏色都不同，不必只靠顏色分辨
-    LOOKS = {"star": "#ffe59a", "heart": "#ffc2cf", "moon": "#d9cdfb", "clover": "#c3ecc9", "drop": "#bfdcfb", "diamond": "#ffd3b0"}
+    # 每個圈圈的圖案、亮起的底色和光暈顏色都不同，不必只靠顏色分辨
+    LOOKS = {
+        "star": ("#fff3b8", "#ffb800"),
+        "heart": ("#ffe0e7", "#ff3b6b"),
+        "moon": ("#ebe3ff", "#8a5cff"),
+        "clover": ("#dcf7e0", "#1fae4b"),
+        "drop": ("#dcecff", "#1e88ff"),
+        "diamond": ("#ffe6d1", "#ff7a1a"),
+    }
+    HALO = 34  # 光暈往外多寬
 
     def __init__(self, window):
         super().__init__(window)
         self.game = Memory(len(self.LOOKS))
         self.flash = (-1, 0.0)  # 剛點的圈圈，還要亮多久
         points = window.ring(len(self.LOOKS), self.SIZE)
-        window.cover(window.around(points, self.SIZE))
+        window.cover(window.around(points, self.SIZE + self.HALO * 2 - 10))
         self.circles = [window.circle(window.local(p), self.SIZE, None, icon=name) for p, name in zip(points, self.LOOKS)]
+        window.pop_out(self.circles)
 
     def tick(self, seconds: float) -> None:
         number, left = self.flash
@@ -188,26 +259,47 @@ class MemoryScene(Scene):
                 return
 
     def status(self) -> str:
+        if self.game.countdown:
+            return f"第 {self.game.score + 1} 關　準備"
         what = "仔細看…" if self.game.showing else f"換你了　{self.game.typed} / {len(self.game.order)}"
         return f"第 {self.game.score + 1} 關　{what}"
 
     def paint(self, painter: QPainter) -> None:
-        lit = self.game.lit if self.flash[1] <= 0 else self.flash[0]
-        for number, (circle, color) in enumerate(zip(self.circles, self.LOOKS.values())):
+        game = self.game
+        lit = game.lit if self.flash[1] <= 0 else self.flash[0]
+        for number, (circle, (color, glow)) in enumerate(zip(self.circles, self.LOOKS.values())):
             painter.save()
             if number == lit:
-                painter.setPen(QPen(QColor(255, 255, 255, 230), 10))  # 亮起時多一圈光暈，並稍微變大
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(circle.box)
-                center = circle.box.center()
+                center, reach = circle.box.center(), self.SIZE / 2 + self.HALO
+                halo = QRadialGradient(center, reach)  # 從圓圈邊緣往外變淡的光
+                halo.setColorAt(0.5, QColor(glow))
+                halo.setColorAt(1, QColor(QColor(glow).red(), QColor(glow).green(), QColor(glow).blue(), 0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(halo)
+                painter.drawEllipse(center, reach, reach)
                 painter.translate(center)
-                painter.scale(1.1, 1.1)
+                painter.scale(1.25, 1.25)
                 painter.translate(-center)
-                self.window.paint_spot(painter, circle, color, "#e0662f")
+                self.window.paint_spot(painter, circle, color, glow)
             else:
-                painter.setOpacity(0.72 if self.game.showing else 1)
+                painter.setOpacity(0.45 if game.showing else 1)  # 示範時其他的變暗，亮的那個才明顯
                 self.window.paint_spot(painter, circle, "#eef1f0", "#8a9c97")
             painter.restore()
+        self._paint_countdown(painter)
+
+    def _paint_countdown(self, painter: QPainter) -> None:
+        """在角色身上顯示大大的倒數，示範完再提醒換人。"""
+        game, middle = self.game, self.window.local(self.window.body().center())
+        if game.countdown:
+            passed = 1 - (-game.clock % 1 or 1)  # 這個數字出現多久了
+            if game.countdown == COUNTDOWN and game.score:
+                self.window.big_text(painter, middle, "過關！", 40, "#e0662f", pop_size(passed))
+            else:
+                self.window.big_text(painter, middle, str(game.countdown), 84, "#2f6f63", pop_size(passed))
+        elif not game.showing and not game.typed:
+            passed = game.clock - game.length
+            if passed < 0.9:
+                self.window.big_text(painter, middle, "換你了！", 36, "#e0662f", pop_size(passed))
 
 
 SCENES = {"rps": RpsScene, "snacks": SnacksScene, "bubbles": BubblesScene, "memory": MemoryScene}

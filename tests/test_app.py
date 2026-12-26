@@ -442,6 +442,47 @@ def test_menu_closes_on_empty_click_and_timeout(app):
     assert games.state == ""
 
 
+def test_circles_pop_out(app):
+    from partner.pop import pop_size
+
+    assert pop_size(0) == 0 and pop_size(9) == 1
+    assert max(pop_size(i / 100) for i in range(40)) > 1.1  # 先超過原本的大小，再縮回來
+    app.games.open_menu()
+    assert [s.born for s in app.games.spots] == sorted(s.born for s in app.games.spots)
+    app.games.grab()
+
+
+def test_rps_buttons_stay_below_the_character(app):
+    games, pet = app.games, app.pet
+    screen = pet.screen().availableGeometry()
+    for x, y in ((300, 100), (screen.right() - pet.width(), screen.bottom() - pet.height()), (0, screen.bottom() - pet.height())):
+        pet.move(x, y)
+        games.play("rps")
+        feet = games.local(games.body().bottomLeft()).y()
+        assert all(s.box.top() >= feet and games.rect().contains(s.box.toAlignedRect()) for s in games.spots)
+        assert all(p.y() - 47 >= feet and 38 <= p.x() <= games.width() - 38 for p in games.scene.places)
+        games.close_game()
+        assert (pet.x(), pet.y()) == (x, y)
+
+
+def test_catching_a_snack_shows_feedback(app):
+    from partner.games.snacks import BAD, Snack
+
+    games = app.games
+    games.play("snacks")
+    game = games.scene.game
+    for kind in ("cookie", BAD):
+        app.pet.hop = 0
+        game.items = [Snack(kind, game.x, game.catch_y - 1, 900)]
+        games.scene.tick(0.01)
+        assert games.scene.bites[-1][0] == kind and app.pet.hop
+        games.grab()
+    for _ in range(100):
+        game.items = []
+        games.scene.tick(0.01)
+    assert not games.scene.bites
+
+
 def test_rps(app):
     games = app.games
     points = app.store.affection.points

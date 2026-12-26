@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
@@ -17,8 +17,10 @@ from .game_scenes import SCENES
 from .games import GAMES
 from .games.ring import ring
 from .paths import ASSETS
+from .pop import pop_size
 
 CIRCLE = 84  # 選單圓圈的直徑
+POP_GAP = 0.06  # 一個接一個，隔多久彈下一個
 MENU_SECONDS = 8  # 多久沒選就收起來
 RESULT_SECONDS = 20
 INK, MAIN, PAPER = "#1d2b28", "#2f6f63", "#ffffff"
@@ -33,6 +35,8 @@ class Spot:
     text: str = ""
     icon: str = ""
     round: bool = False  # True 是圓圈，False 是膠囊形的按鈕
+    born: float = 0.0  # 什麼時候開始彈出來
+    start: QPointF | None = None  # 從哪裡彈出來
 
     def contains(self, point: QPointF) -> bool:
         if self.round:
@@ -104,11 +108,19 @@ class GameWindow(QWidget):
             self.circle(self.local(p), CIRCLE, lambda key=key: self.play(key), info.name, key if key != "rps" else "scissors")
             for p, (key, info) in zip(points, GAMES.items())
         ]
+        self.pop_out(self.spots)
         self._appear()
 
     @staticmethod
     def circle(center: QPointF, size: float, action, text: str = "", icon: str = "") -> Spot:
         return Spot(QRectF(center.x() - size / 2, center.y() - size / 2, size, size), action, text, icon, round=True)
+
+    def pop_out(self, spots: list[Spot], start: QPointF | None = None) -> None:
+        """讓圓圈從角色身上一個接一個彈出來。"""
+        now = time.monotonic()
+        for number, spot in enumerate(spots):
+            spot.start = start or self.local(self.body().center())
+            spot.born = now + number * POP_GAP
 
     def _appear(self) -> None:
         self.last = time.monotonic()
@@ -261,6 +273,15 @@ class GameWindow(QWidget):
         self.icons.render(painter, name, QRectF(center.x() - w / 2, center.y() - h / 2, w, h))
 
     def paint_spot(self, painter: QPainter, spot: Spot, color: str = PAPER, ring_color: str = MAIN) -> None:
+        size = pop_size(time.monotonic() - spot.born)
+        if size <= 0:
+            return  # 還沒輪到它
+        painter.save()
+        if spot.start:  # 一邊變大，一邊從角色身上移到定位
+            center = spot.box.center()
+            painter.translate(spot.start + (center - spot.start) * min(1, size))
+            painter.scale(size, size)
+            painter.translate(-center)
         over = spot.contains(self.mouse)
         painter.setPen(QPen(QColor(ring_color), 4 if over else 2.5))
         painter.setBrush(QColor(color))
@@ -282,6 +303,7 @@ class GameWindow(QWidget):
             painter.setPen(QColor(PAPER if main else MAIN))
             painter.setFont(self.font_of(10, bold=True))
             painter.drawText(spot.box, Qt.AlignmentFlag.AlignCenter, spot.text)
+        painter.restore()
 
     @staticmethod
     def font_of(size: int, bold: bool = False) -> QFont:
@@ -300,6 +322,20 @@ class GameWindow(QWidget):
         painter.setPen(QColor(PAPER))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
         return box
+
+    def big_text(self, painter: QPainter, center: QPointF, text: str, size: int, color: str, scale: float = 1) -> None:
+        """有白邊的大字，不管後面是什麼顏色都看得清楚。"""
+        path = QPainterPath()
+        font = self.font_of(size, bold=True)
+        path.addText(0, 0, font, text)
+        painter.save()
+        painter.translate(center)
+        painter.scale(scale, scale)
+        painter.translate(-path.boundingRect().center())
+        painter.setPen(QPen(QColor(PAPER), max(5, size / 6), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(path)
+        painter.fillPath(path, QColor(color))
+        painter.restore()
 
     def _exit_box(self) -> QRectF:
         """離開按鈕：緊接在上方文字的右邊。"""
